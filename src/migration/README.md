@@ -64,8 +64,9 @@ python -m mcimport run --db /path/old.db --out /path/OUTSIDE_REPO/out --as-of 20
 ## בדיקות
 
 ```bash
-python -m unittest discover -s tests            # סינתטי, 33 בדיקות
-MC_OLD_DB=/path/old.db python -m unittest discover -s tests   # כולל בדיקת ספירות מול הדאמפ האמיתי
+# מהשורש של הפרויקט. הבדיקות נמצאות ב-tests/migration
+python -m unittest discover -s tests/migration -p "test_*.py"            # סינתטי
+MC_OLD_DB=/path/old.db python -m unittest discover -s tests/migration -p "test_*.py"   # כולל בדיקת ספירות מול הדאמפ האמיתי
 ```
 
 ## בדיקת תיקיית תמונות (לפני כל עיבוד)

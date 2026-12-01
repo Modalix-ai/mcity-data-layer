@@ -9,7 +9,7 @@ cd src/search
 python3 -m mcsearch build  --migration-out <תיקיית פלט הגירה> --out <תיקיית אינדקס> --as-of YYYYMMDD
 python3 -m mcsearch search --out <תיקיית אינדקס> "עו\"ד בחיפה" [--type article|expert|circle] [--city haifa]
 python3 -m mcsearch report --out <תיקיית אינדקס>      # search_report.md: שקילויות, קלטים עוינים, זמני שאילתה
-python3 -W ignore -m unittest discover -s tests
+# הבדיקות נמצאות ב-tests/search (מהשורש): python3 -W ignore -m unittest discover -s tests/search
 ```
 הפקודה `build` מסרבת לכתוב בתוך הריפו (האינדקס מכיל נתונים אישיים ולא נכנס ל-git).
 

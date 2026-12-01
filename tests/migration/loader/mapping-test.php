@@ -3,11 +3,11 @@
  * בדיקת המיפוי הטהור בלי וורדפרס.
  *
  * הרצה (מתוך src/migration/loader):
- *   php tests/mapping-test.php
- *   MC_USERS_JSONL=/path/users.jsonl php tests/mapping-test.php     # כולל ספירות מול פלט ההגירה האמיתי (מחוץ לריפו)
+ *   php tests/migration/loader/mapping-test.php   (משורש הפרויקט)
+ *   MC_USERS_JSONL=/path/users.jsonl php tests/migration/loader/mapping-test.php     # כולל ספירות מול פלט ההגירה האמיתי (מחוץ לריפו)
  */
 
-require __DIR__ . '/../mcity-mapping.php';
+require __DIR__ . '/../../../src/migration/loader/mcity-mapping.php';
 
 $fail = 0;
 $n    = 0;

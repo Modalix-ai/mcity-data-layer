@@ -5,10 +5,10 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "src", "search"))
 from mcsearch import index as ix  # noqa: E402
 
-DOMAINS = os.path.join(os.path.dirname(__file__), "..", "..", "migration", "mappings", "domains.json")
+DOMAINS = os.path.join(os.path.dirname(__file__), "..", "..", "src", "migration", "mappings", "domains.json")
 
 
 def _write(path, rows):

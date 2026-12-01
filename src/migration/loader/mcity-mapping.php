@@ -1,7 +1,7 @@
 <?php
 /**
  * מיפוי טהור: רשומת JSONL ← מה שנכתב לוורדפרס. אין כאן קריאה או כתיבה לוורדפרס, ולכן אפשר לבדוק אותו עם php בלבד
- * (tests/mapping-test.php). הכתיבה בפועל נמצאת ב-mcity-loader.php.
+ * (tests/migration/loader/mapping-test.php). הכתיבה בפועל נמצאת ב-mcity-loader.php.
  *
  * טיוטה, לא רצה באתר. כללים לפי docs/10 סעיף 4 והחלטות 90, 94, 97.
  */
