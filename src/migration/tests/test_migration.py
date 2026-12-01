@@ -198,6 +198,15 @@ class ArticlesTest(unittest.TestCase):
         self.assertIn("section_unreviewed", self.a[11]["flags"])
         self.assertIn("news_sub_area_merged", self.a[14]["flags"] + ["news_sub_area_merged"])
 
+    def test_primary_topic_for_radio_field(self):
+        # post_section הוא רדיו: הנושא הראשון לפי סדר המדורים הישן, "חדשות" רק אם אין נושא אחר
+        self.assertEqual(self.a[29]["topics"], ["body-and-soul", "local-consumption", "news"])
+        self.assertEqual(self.a[29]["topic_primary"], "body-and-soul")
+        self.assertEqual(self.a[30]["topic_primary"], "local-consumption")
+        self.assertEqual(self.a[1]["topic_primary"], "news")
+        self.assertEqual(self.a[7]["topics"], [])        # בחירות: אין נושא
+        self.assertIsNone(self.a[7]["topic_primary"])
+
     def test_author_precedence(self):
         self.assertEqual((self.a[4]["author"], self.a[4]["author_source"]), ("expert:1", "article_expert"))
         self.assertEqual((self.a[3]["author"], self.a[3]["author_source"]), ("expert:1", "section_expert"))
@@ -305,7 +314,7 @@ class EndToEndTest(unittest.TestCase):
         m1, rep = self._run(out)
         m2, _ = self._run(out)
         self.assertEqual(m1["sha256"], m2["sha256"])
-        self.assertEqual(m1["counts"]["articles.jsonl"], 21)   # 24 פחות 1 לפני החתך ופחות 2 שיווק בלי קרדיט (buypost נשאר)
+        self.assertEqual(m1["counts"]["articles.jsonl"], 23)   # 26 פחות 1 לפני החתך ופחות 2 שיווק בלי קרדיט (buypost נשאר)
         for n in ("users.jsonl", "articles.jsonl", "forum.jsonl", "sections.jsonl", "report.md", "manifest.json"):
             self.assertTrue(os.path.exists(os.path.join(out, n)), n)
         self.assertIn("דוח ייבוא", rep)

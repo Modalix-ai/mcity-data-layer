@@ -78,6 +78,15 @@ def build_articles(db, domains_map, sec_cls, secs_by_id, experts_by_id, writer_i
         sec_ids = _ints(a["sections"])
         kinds = [sec_cls[s]["kind"] for s in sec_ids if s in sec_cls]
         topics = sorted({sec_cls[s]["topic"] for s in sec_ids if s in sec_cls and sec_cls[s].get("topic")})
+        # post_section באתר החדש הוא רדיו (מדור אחד). המעצב (01.12): "משייכים את הנושא הראשון".
+        # "ראשון" לפי סדר המדורים בכתבה הישנה, ו"חדשות" (סוג מדור אזורי, לא נושא) רק אם אין נושא אחר.
+        # כלל ברירת מחדל עד אישור המעצב; ‏`topics` נשאר מלא (לחיפוש ולשימור המידע).
+        ordered_topics = []
+        for s in sec_ids:
+            t = sec_cls.get(s, {}).get("topic")
+            if t and t not in ordered_topics:
+                ordered_topics.append(t)
+        topic_primary = next((t for t in ordered_topics if t != "news"), ordered_topics[0] if ordered_topics else None)
         legacy_sections = [{"id": s, "name": norm_name(secs_by_id[s]["name"]), "kind": sec_cls[s]["kind"]}
                            for s in sec_ids if s in sec_cls]
         sec_expert = next((sec_cls[s]["expert_id"] for s in sec_ids if s in sec_cls and sec_cls[s].get("expert_id")), None)
@@ -193,6 +202,7 @@ def build_articles(db, domains_map, sec_cls, secs_by_id, experts_by_id, writer_i
             "scope": scope,
             "cities": regional,
             "topics": topics,
+            "topic_primary": topic_primary,
             "legacy_sections": legacy_sections,
             "author": author_key,
             "author_source": author_src,
