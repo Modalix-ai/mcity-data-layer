@@ -207,6 +207,18 @@ class ArticlesTest(unittest.TestCase):
         self.assertEqual(self.a[7]["topics"], [])        # בחירות: אין נושא
         self.assertIsNone(self.a[7]["topic_primary"])
 
+    def test_excerpt_unescapes_db_artifacts(self):
+        # \\" ו-\\r\\n שנשארו מ-addslashes מתוקנים בתקציר. לוכסן הפוך אמיתי (ו\\או) נשאר
+        self.assertEqual(self.a[31]["excerpt"], 'אצ"ל ופ"ת ו סוף, ו\\או נשאר')
+
+    def test_unescape_helper(self):
+        from mcimport.textutil import unescape_db_artifacts as u
+        self.assertEqual(u('אצ\\"ל'), 'אצ"ל')
+        self.assertEqual(u("עפ\\'י"), "עפ'י")
+        self.assertEqual(u("a\\r\\nb", newline="\n"), "a\nb")
+        self.assertEqual(u("2013\\2014"), "2013\\2014")   # לוכסן אמיתי לא נוגעים
+        self.assertIsNone(u(None))
+
     def test_author_precedence(self):
         self.assertEqual((self.a[4]["author"], self.a[4]["author_source"]), ("expert:1", "article_expert"))
         self.assertEqual((self.a[3]["author"], self.a[3]["author_source"]), ("expert:1", "section_expert"))
@@ -314,7 +326,7 @@ class EndToEndTest(unittest.TestCase):
         m1, rep = self._run(out)
         m2, _ = self._run(out)
         self.assertEqual(m1["sha256"], m2["sha256"])
-        self.assertEqual(m1["counts"]["articles.jsonl"], 23)   # 26 פחות 1 לפני החתך ופחות 2 שיווק בלי קרדיט (buypost נשאר)
+        self.assertEqual(m1["counts"]["articles.jsonl"], 24)   # 27 פחות 1 לפני החתך ופחות 2 שיווק בלי קרדיט (buypost נשאר)
         for n in ("users.jsonl", "articles.jsonl", "forum.jsonl", "sections.jsonl", "report.md", "manifest.json"):
             self.assertTrue(os.path.exists(os.path.join(out, n)), n)
         self.assertIn("דוח ייבוא", rep)

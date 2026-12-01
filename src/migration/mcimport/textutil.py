@@ -21,6 +21,20 @@ def norm_name(s):
     return s
 
 
+_ESC_QUOTE = re.compile(r"\\+([\"'])")
+_ESC_NEWLINE = re.compile(r"\\r\\n|\\r|\\n")
+
+
+def unescape_db_artifacts(s, newline=" "):
+    """תיקון בריחות שנשארו מהאחסון הישן (addslashes): מרכאה או גרש עם לוכסן הפוך אחד או יותר לפניהם (אצ\\"ל), ו-\\r\\n כטקסט.
+    משמש רק לתקציר ולביו (שדות טקסט קצרים). **לא** לגוף הכתבה ולכותרת: שם לוכסן הפוך הוא לפעמים תוכן אמיתי ("2013\\2014", "ו\\או").
+    בדאמפ: 689 תקצירים עם \\" ו-90 עם \\r\\n, ו-15 ביוגרפיות."""
+    if not s:
+        return s
+    s = _ESC_QUOTE.sub(r"\1", s)
+    return _ESC_NEWLINE.sub(newline, s)
+
+
 def strip_tags(s):
     s = re.sub(r"<[^>]+>", " ", s or "")
     s = html.unescape(s)

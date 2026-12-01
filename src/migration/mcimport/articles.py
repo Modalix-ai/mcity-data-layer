@@ -13,7 +13,7 @@ from collections import Counter
 from .config import RESERVED_SLUGS, load_removed_sections
 from .phpser import as_list, decode_field
 from .sections import SUBAREA_REGION, classify_all
-from .textutil import assign_slugs, clean_content, extract_refs, norm_name, strip_tags, to_gmt
+from .textutil import assign_slugs, clean_content, extract_refs, norm_name, strip_tags, to_gmt, unescape_db_artifacts
 from .users import classify_writer
 
 
@@ -192,7 +192,7 @@ def build_articles(db, domains_map, sec_cls, secs_by_id, experts_by_id, writer_i
             "legacy_url": a["url"],
             "title": title,
             "seo_title": seo_title,
-            "excerpt": strip_tags(a["description"]) or None,
+            "excerpt": strip_tags(unescape_db_artifacts(a["description"])) or None,
             "content": content,
             "status": status,
             "post_date": created,

@@ -118,6 +118,7 @@ def build():
     art(21, "כתבת כותב כפול", "31", ["1"], ["1"])
     art(29, "שלושה נושאים, חדשות ראשון", "30", ["1", "2", "3"], ["1"])                      # topic_primary: לא חדשות
     art(30, "שני נושאים, צרכנות ראשון", "30", ["3", "1"], ["1"])
+    art(31, "תקציר עם בריחות", "30", ["1"], ["1"], desc='<b>אצ\\"ל ופ\\\\\\"ת ו\\r\\nסוף, ו\\או נשאר</b>')   # בריחות מהאחסון הישן
     # --- פורום ---
     for qid, active in ((1, 1), (2, 1), (3, 1), (4, 0)):
         db.execute("insert into rt_forum_questions(id,title,content,expert,user_name,created,active,user_email,phone,address) values(?,?,?,?,?,?,?,?,?,?)",

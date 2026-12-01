@@ -1,10 +1,11 @@
 <?php
 /**
- * טוען משתמשים ל-MCity (טיוטה, לא רץ עדיין באף אתר). פקודות WP-CLI, בלי התקנת תוסף:
+ * טוען משתמשים וכתבות ל-MCity (טיוטה, לא רץ עדיין באף אתר). פקודות WP-CLI, בלי התקנת תוסף:
  *
  *   wp --require=/path/to/loader/mcity-loader.php mcity probe
  *   wp --require=/path/to/loader/mcity-loader.php mcity load-users --file=users.jsonl --allow-host=mcityportal.ussl.co.il
  *   wp --require=/path/to/loader/mcity-loader.php mcity t2 --allow-host=mcityportal.ussl.co.il
+ *   wp --require=/path/to/loader/mcity-loader.php mcity load-articles --file=articles.jsonl --allow-host=mcityportal.ussl.co.il --staff-map="staff:mcity=<login>"
  *
  * עקרונות בטיחות (מחייבים):
  *  - ברירת מחדל: הרצת ניסיון. הכול נכתב בתוך טרנזקציה של InnoDB ומתבטל בסוף (ROLLBACK). כתיבה אמיתית רק עם --commit.
@@ -85,6 +86,56 @@ class MCity_Loader_Common {
 	public static function find_user_by_key( $key ) {
 		$ids = get_users( array( 'meta_key' => '_mc_legacy_key', 'meta_value' => $key, 'fields' => 'ID', 'number' => 1 ) ); // phpcs:ignore WordPress.DB.SlowDBQuery
 		return $ids ? (int) $ids[0] : 0;
+	}
+
+	/**
+	 * קריאה בזרם (generator): קובץ הכתבות גדול, ואסור לטעון אותו כולו לזיכרון.
+	 *
+	 * @param int    $offset  כמה שורות לדלג בהתחלה
+	 * @param int    $limit   מספר רשומות מקסימלי שיוחזרו (0 = כולן)
+	 * @param string $since   YYYY-MM-DD: רק רשומות שעודכנו (post_modified_gmt) מתאריך זה ואילך
+	 */
+	public static function iter_jsonl( $path, $offset = 0, $limit = 0, $since = '' ) {
+		if ( ! is_readable( $path ) ) {
+			WP_CLI::error( 'הקובץ לא נקרא: ' . $path );
+		}
+		$fh    = fopen( $path, 'r' );
+		$line_no = 0;
+		$yielded = 0;
+		while ( false !== ( $line = fgets( $fh ) ) ) {
+			$line = trim( $line );
+			if ( '' === $line ) {
+				continue;
+			}
+			$line_no++;
+			if ( $line_no <= $offset ) {
+				continue;
+			}
+			$rec = json_decode( $line, true );
+			if ( ! is_array( $rec ) ) {
+				continue;
+			}
+			if ( '' !== $since && ( ! isset( $rec['post_modified_gmt'] ) || strcmp( (string) $rec['post_modified_gmt'], $since ) < 0 ) ) {
+				continue;
+			}
+			yield $rec;
+			$yielded++;
+			if ( $limit && $yielded >= $limit ) {
+				break;
+			}
+		}
+		fclose( $fh );
+	}
+
+	/** מפת _mc_legacy_key ← מזהה, בשאילתה אחת (חיפוש בודד לכל כתבה על 32 אלף כתבות איטי מדי). */
+	public static function legacy_map( $table, $id_col ) {
+		global $wpdb;
+		$rows = $wpdb->get_results( "SELECT {$id_col} AS id, meta_value AS k FROM {$table} WHERE meta_key = '_mc_legacy_key'", ARRAY_A ); // phpcs:ignore WordPress.DB
+		$map  = array();
+		foreach ( (array) $rows as $r ) {
+			$map[ $r['k'] ] = (int) $r['id'];
+		}
+		return $map;
 	}
 
 	public static function read_jsonl( $path, $limit = 0 ) {
@@ -186,7 +237,7 @@ class MCity_Loader_Command {
 		}
 
 		foreach ( $plan['meta'] as $k => $v ) {
-			update_user_meta( $id, $k, $v );
+			update_user_meta( $id, $k, wp_slash( $v ) ); // update_metadata מסיר לוכסנים, ולכן JSON עם \" נהרס בלי wp_slash (T2-16 בודק)
 		}
 		foreach ( $plan['acf'] as $name => $value ) {
 			update_field( MCL_FIELD_KEYS[ $name ], $value, 'user_' . $id );
@@ -217,7 +268,263 @@ class MCity_Loader_Command {
 	}
 }
 
+class MCity_Articles_Command {
+
+	private $user_by_key = array();
+	private $post_by_key = array();
+	private $staff       = array(); // staff:key ← מזהה משתמש
+	private $examples    = array();
+
+	/** טוען כתבות. ההגדרות של הפקודה (OPTIONS) ב-MCity_Command::load_articles. */
+	public function run( $args, $assoc ) {
+		global $wpdb;
+		MCity_Loader_Common::guard_host( $assoc );
+		MCity_Loader_Common::block_mail();
+
+		$commit     = ! empty( $assoc['commit'] );
+		$update     = ! empty( $assoc['update'] );
+		$skip_terms = ! empty( $assoc['skip-terms'] );
+		$batch      = isset( $assoc['batch'] ) ? max( 1, (int) $assoc['batch'] ) : 500;
+		$offset     = isset( $assoc['offset'] ) ? max( 0, (int) $assoc['offset'] ) : 0;
+		$limit      = isset( $assoc['limit'] ) ? max( 0, (int) $assoc['limit'] ) : 0;
+		$since      = isset( $assoc['since'] ) ? (string) $assoc['since'] : '';
+		if ( '' !== $since && ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $since ) ) {
+			WP_CLI::error( '--since חייב להיות YYYY-MM-DD.' );
+		}
+		if ( ! $commit ) {
+			$bad = MCity_Loader_Common::non_innodb_tables();
+			if ( $bad ) {
+				WP_CLI::error( 'אי אפשר להריץ ניסיון בטוח, טבלאות שאינן InnoDB: ' . implode( ', ', $bad ) );
+			}
+			if ( ! $limit ) {
+				$limit = 200;
+				WP_CLI::warning( 'ריצת ניסיון בלי --limit: מוגבלת ל-200 רשומות (טרנזקציה אחת גדולה מדי עלולה להיכשל).' );
+			}
+			if ( $limit > 5000 ) {
+				WP_CLI::error( 'ריצת ניסיון מוגבלת ל-5000 רשומות. לכתיבה אמיתית השתמשו ב---commit (בקבוצות של --batch).' );
+			}
+		}
+		if ( ! $skip_terms && ( ! function_exists( 'mct_forward' ) || ! function_exists( 'mct_reverse' ) ) ) {
+			WP_CLI::error( 'mct_forward או mct_reverse חסרים (תוסף mcity-tools של המעצב לא פעיל?). קטגוריות נכתבות רק דרכם (החלטה 58). אפשר --skip-terms כדי לדלג, והכתבות יקבלו קטגוריית ברירת מחדל.' );
+		}
+		$staff_map = mcl_parse_staff_map( isset( $assoc['staff-map'] ) ? $assoc['staff-map'] : '' );
+		if ( null === $staff_map ) {
+			WP_CLI::error( '--staff-map לא תקין. דוגמה: --staff-map="staff:mcity=<login או מזהה>,staff:marketing=<login או מזהה>"' );
+		}
+		foreach ( $staff_map as $k => $who ) {
+			$u = ctype_digit( $who ) ? get_user_by( 'id', (int) $who ) : get_user_by( 'login', $who );
+			if ( ! $u ) {
+				WP_CLI::error( sprintf( 'משתמש לחתימה %s לא נמצא: %s', $k, $who ) );
+			}
+			$this->staff[ $k ] = (int) $u->ID; // רק מזהה. הטוען לא כותב על המשתמש הזה כלום.
+		}
+
+		if ( ! defined( 'WP_IMPORTING' ) ) {
+			define( 'WP_IMPORTING', true ); // בלי pingback ו-enclosure ובלי הודעות של תוספים
+		}
+		kses_remove_filters(); // בלי זה iframe של יוטיוב ו-style נמחקים מהגוף כשאין משתמש מחובר (T2-13 בודק)
+		wp_defer_term_counting( true );
+		wp_defer_comment_counting( true );
+
+		$this->user_by_key = MCity_Loader_Common::legacy_map( $wpdb->usermeta, 'user_id' );
+		$this->post_by_key = MCity_Loader_Common::legacy_map( $wpdb->postmeta, 'post_id' );
+		WP_CLI::log( sprintf( 'נמצאו %d משתמשים ו-%d כתבות עם _mc_legacy_key.', count( $this->user_by_key ), count( $this->post_by_key ) ) );
+
+		$st    = array( 'seen' => 0, 'created' => 0, 'updated' => 0, 'exists_skipped' => 0, 'errors' => 0 );
+		$tm    = array( 'forward_written' => 0, 'forward_shape_unknown' => 0, 'default_category' => 0, 'reverse_ok' => 0, 'reverse_mismatch' => 0, 'reverse_unknown' => 0 );
+		$skips = array();
+		$notes = array();
+		$errors = array();
+		$slug_changed = 0;
+		$in_batch = 0;
+		$done     = 0;
+
+		MCity_Loader_Common::begin();
+		foreach ( MCity_Loader_Common::iter_jsonl( $assoc['file'], $offset, $limit, $since ) as $rec ) {
+			$st['seen']++;
+			try {
+				$plan = mcl_plan_article( $rec );
+				if ( 'skip' === $plan['action'] ) {
+					$skips[ $plan['reason'] ] = ( isset( $skips[ $plan['reason'] ] ) ? $skips[ $plan['reason'] ] : 0 ) + 1;
+					continue;
+				}
+				$key      = $plan['meta']['_mc_legacy_key'];
+				$existing = isset( $this->post_by_key[ $key ] ) ? $this->post_by_key[ $key ] : 0;
+				if ( $existing && ! $update ) {
+					$st['exists_skipped']++;
+					continue;
+				}
+				$author = $this->resolve_author( $plan['author_key'] );
+				if ( ! $author ) {
+					$reason = 0 === strpos( $plan['author_key'], 'staff:' ) ? 'staff_author_unmapped:' . $plan['author_key'] : 'author_user_missing';
+					$skips[ $reason ] = ( isset( $skips[ $reason ] ) ? $skips[ $reason ] : 0 ) + 1;
+					if ( 'author_user_missing' === $reason && count( $this->examples ) < 20 ) {
+						$this->examples[] = $key . ' ← ' . $plan['author_key'];
+					}
+					continue;
+				}
+				foreach ( $plan['notes'] as $n ) {
+					$notes[ $n ] = ( isset( $notes[ $n ] ) ? $notes[ $n ] : 0 ) + 1;
+				}
+				$res = $this->write_one( $plan, $existing, $author, $skip_terms, $tm );
+				if ( is_wp_error( $res ) ) {
+					$st['errors']++;
+					$errors[] = $key . ': ' . $res->get_error_message();
+					continue;
+				}
+				$st[ $res['status'] ]++;
+				if ( $res['slug_changed'] ) {
+					$slug_changed++;
+				}
+				$this->post_by_key[ $key ] = $res['id'];
+			} catch ( \Throwable $e ) {
+				$st['errors']++;
+				$errors[] = ( isset( $rec['key'] ) ? $rec['key'] : '?' ) . ': ' . $e->getMessage();
+			} finally {
+				$in_batch++;
+				$done++;
+			}
+			if ( $commit && $in_batch >= $batch ) {
+				MCity_Loader_Common::end( true );
+				WP_CLI::log( sprintf( 'נכתבו %d (נוצרו %d, עודכנו %d, שגיאות %d)', $done, $st['created'], $st['updated'], $st['errors'] ) );
+				MCity_Loader_Common::begin();
+				$in_batch = 0;
+			}
+		}
+		wp_defer_term_counting( false );
+		wp_defer_comment_counting( false );
+		MCity_Loader_Common::end( $commit );
+
+		$report = array(
+			'mode' => $commit ? 'COMMIT' : 'DRY-RUN (rolled back)',
+			'args' => array( 'offset' => $offset, 'limit' => $limit, 'since' => $since, 'update' => $update, 'skip_terms' => $skip_terms, 'batch' => $batch ),
+			'stats' => $st, 'terms' => $tm, 'slug_changed_by_wordpress' => $slug_changed,
+			'skipped' => $skips, 'author_missing_examples' => $this->examples, 'notes' => $notes,
+			'shape_examples' => isset( $GLOBALS['mcl_shape_examples'] ) ? $GLOBALS['mcl_shape_examples'] : array(),
+			'errors' => array_slice( $errors, 0, 50 ), 'mail_attempts_blocked' => (int) $GLOBALS['mcl_mail_attempts'],
+		);
+		WP_CLI::log( wp_json_encode( $report, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT ) );
+		if ( ! empty( $assoc['report'] ) ) {
+			file_put_contents( $assoc['report'], wp_json_encode( $report, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT ) );
+		}
+		if ( $st['errors'] ) {
+			WP_CLI::warning( $st['errors'] . ' שגיאות. ראו את הדוח.' );
+		} else {
+			WP_CLI::success( $commit ? 'נכתב.' : 'ריצת ניסיון הסתיימה, לא נכתב כלום.' );
+		}
+	}
+
+	private function resolve_author( $key ) {
+		if ( 0 === strpos( $key, 'staff:' ) ) {
+			return isset( $this->staff[ $key ] ) ? $this->staff[ $key ] : 0;
+		}
+		return isset( $this->user_by_key[ $key ] ) ? $this->user_by_key[ $key ] : 0;
+	}
+
+	private function remember_shape( $name, $value ) {
+		if ( ! isset( $GLOBALS['mcl_shape_examples'][ $name ] ) ) {
+			$GLOBALS['mcl_shape_examples'][ $name ] = $value;
+		}
+	}
+
+	/** @return array|WP_Error {status: created|updated, id, slug_changed} */
+	private function write_one( array $plan, $existing, $author, $skip_terms, array &$tm ) {
+		global $wpdb;
+		$post                = $plan['post'];
+		$post['post_author'] = $author;
+		if ( $existing ) {
+			$post['ID'] = $existing;
+		}
+		// wp_insert_post מצפה לנתונים עם לוכסנים (slashed) ומסיר אותם. בלי wp_slash גוף עם \" או \\ נהרס
+		$id = wp_insert_post( wp_slash( $post ), true );
+		if ( is_wp_error( $id ) ) {
+			return $id;
+		}
+		// wp_insert_post מתעלם מ-post_modified שנשלח, לכן כותבים אותו ישירות (T2-12)
+		$wpdb->update( $wpdb->posts, $plan['modified'], array( 'ID' => $id ) );
+		clean_post_cache( $id );
+
+		foreach ( array_merge( $plan['meta'], $plan['yoast'] ) as $k => $v ) {
+			update_post_meta( $id, $k, wp_slash( $v ) );
+		}
+
+		$slug_changed = false;
+		if ( isset( $plan['post']['post_name'] ) ) {
+			$slug_changed = rawurldecode( (string) get_post_field( 'post_name', $id ) ) !== $plan['post']['post_name'];
+			if ( $slug_changed ) {
+				$this->remember_shape( 'slug_example', array( 'wanted' => $plan['post']['post_name'], 'got' => rawurldecode( (string) get_post_field( 'post_name', $id ) ) ) );
+			}
+		}
+
+		if ( ! $skip_terms ) {
+			$this->apply_terms( $id, $plan, $tm );
+		}
+		return array( 'status' => $existing ? 'updated' : 'created', 'id' => (int) $id, 'slug_changed' => $slug_changed );
+	}
+
+	/** קטגוריות דרך mct_forward בלבד. צורה לא מוכרת = לא כותבים כלום ומדווחים (החלטה 58). */
+	private function apply_terms( $id, array $plan, array &$tm ) {
+		$cities = $plan['city_slugs'];
+		$topics = $plan['topic_slugs'];
+		if ( ! $cities && ! $topics ) {
+			$tm['default_category']++;
+			return;
+		}
+		$res = mct_forward( $cities, $topics );
+		$this->remember_shape( 'mct_forward_result', $res );
+		$by_tax = mcl_normalize_forward(
+			$res,
+			static function ( $term_id ) {
+				$t = get_term( $term_id );
+				return ( $t && ! is_wp_error( $t ) ) ? $t->taxonomy : null;
+			},
+			static function ( $tax, $slug ) {
+				$t = get_term_by( 'slug', $slug, $tax );
+				return $t ? (int) $t->term_id : null;
+			}
+		);
+		if ( null === $by_tax ) {
+			$tm['forward_shape_unknown']++;
+			return;
+		}
+		foreach ( $by_tax as $tax => $ids ) {
+			wp_set_object_terms( $id, $ids, $tax, false );
+		}
+		$tm['forward_written']++;
+		$back = mct_reverse( $id );
+		$this->remember_shape( 'mct_reverse_result', $back );
+		$ok = mcl_reverse_matches( $back, $cities, $topics );
+		if ( null === $ok ) {
+			$tm['reverse_unknown']++;
+		} elseif ( $ok ) {
+			$tm['reverse_ok']++;
+		} else {
+			$tm['reverse_mismatch']++; // התיבה בעורך תציג "נעולה"
+			$this->remember_shape( 'reverse_mismatch_example', array( 'post' => $id, 'cities' => $cities, 'topics' => $topics, 'reverse' => $back ) );
+		}
+	}
+}
+
 class MCity_Probe_Command {
+
+	private function describe_function( $fn ) {
+		if ( ! function_exists( $fn ) ) {
+			return 'MISSING';
+		}
+		$r    = new ReflectionFunction( $fn );
+		$file = (string) $r->getFileName();
+		$src  = '';
+		if ( is_readable( $file ) ) {
+			$lines = file( $file );
+			$src   = implode( '', array_slice( $lines, $r->getStartLine() - 1, min( 120, $r->getEndLine() - $r->getStartLine() + 1 ) ) );
+		}
+		return array(
+			'params' => array_map( static function ( $p ) { return $p->getName(); }, $r->getParameters() ),
+			'file'   => str_replace( WP_CONTENT_DIR, 'wp-content', $file ),
+			'lines'  => $r->getStartLine() . '-' . $r->getEndLine(),
+			'source' => $src,
+		);
+	}
 
 	/** בדיקת סביבה לקריאה בלבד. */
 	public function run( $args, $assoc ) {
@@ -280,6 +587,21 @@ class MCity_Probe_Command {
 		}
 		$out['mu_plugin_dir_exists'] = is_dir( WPMU_PLUGIN_DIR );
 
+		// הפונקציות של המעצב שבהן כותבים קטגוריות: חתימה, מיקום וקוד (קריאה בלבד). שלחו את הפלט כדי שנתאים את הטוען
+		foreach ( array( 'mct_forward', 'mct_reverse' ) as $fn ) {
+			$out[ $fn ] = $this->describe_function( $fn );
+		}
+		// מונחי מדור וקטגוריות, לבניית טבלת התאמה נושא ← מונח מדור לשדה post_section (החלטה 99)
+		foreach ( array( 'section', 'cat-2' ) as $tx ) {
+			$list = array();
+			if ( taxonomy_exists( $tx ) ) {
+				foreach ( (array) get_terms( array( 'taxonomy' => $tx, 'hide_empty' => false, 'number' => 400 ) ) as $t ) {
+					$list[] = array( 'id' => $t->term_id, 'slug' => $t->slug, 'name' => $t->name, 'parent' => $t->parent );
+				}
+			}
+			$out[ 'terms_' . str_replace( '-', '_', $tx ) ] = $list;
+		}
+
 		WP_CLI::log( wp_json_encode( $out, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT ) );
 		WP_CLI::success( 'קריאה בלבד, לא נכתב כלום.' );
 	}
@@ -331,6 +653,52 @@ class MCity_Command {
 	 */
 	public function load_users( $args, $assoc ) {
 		( new MCity_Loader_Command() )->run( $args, $assoc );
+	}
+
+	/**
+	 * טוען כתבות מ-articles.jsonl. ברירת מחדל: הרצת ניסיון (מוגבלת ל-200) עם ביטול בסוף. כתיבה אמיתית רק עם --commit, בקבוצות.
+	 * משתמשים (מומחים וכותבים) חייבים להיטען קודם. כתבה שהמחבר שלה לא נמצא, או חתימת צוות שלא מופתה, מדולגת ולא נכתבת.
+	 *
+	 * ## OPTIONS
+	 *
+	 * --file=<path>
+	 * : articles.jsonl מפלט ההגירה (מחוץ לריפו).
+	 *
+	 * --allow-host=<host>
+	 * : חובה. דומיין האתר שמותר לרוץ עליו.
+	 *
+	 * [--staff-map=<pairs>]
+	 * : חתימות צוות, "staff:mcity=<login או מזהה>,staff:marketing=<login או מזהה>". בלי מיפוי, הכתבות של המפתח מדולגות. הטוען לא משנה את המשתמשים האלה.
+	 *
+	 * [--limit=<n>]
+	 * : מספר רשומות מקסימלי.
+	 *
+	 * [--offset=<n>]
+	 * : כמה שורות לדלג בהתחלה (להמשך אחרי הפסקה).
+	 *
+	 * [--since=<date>]
+	 * : YYYY-MM-DD. רק כתבות שעודכנו מתאריך זה (לייבוא הפרשים מדאמפ חדש).
+	 *
+	 * [--batch=<n>]
+	 * : כמה כתבות בכל טרנזקציה בכתיבה אמיתית. ברירת מחדל 500.
+	 *
+	 * [--update]
+	 * : לעדכן כתבות קיימות. בלי הדגל, כתבה שכבר נטענה מדולגת (כדי לא לדרוס עריכות ידניות).
+	 *
+	 * [--skip-terms]
+	 * : לא לכתוב קטגוריות (לבדיקה בלי תוסף mcity-tools). הכתבות יקבלו קטגוריית ברירת מחדל.
+	 *
+	 * [--commit]
+	 * : כתיבה אמיתית. בלי הדגל, הכול מתבטל בסוף.
+	 *
+	 * [--report=<path>]
+	 * : כתיבת דוח JSON לקובץ (מחוץ לריפו).
+	 *
+	 * @subcommand load-articles
+	 * @when after_wp_load
+	 */
+	public function load_articles( $args, $assoc ) {
+		( new MCity_Articles_Command() )->run( $args, $assoc );
 	}
 
 	/**

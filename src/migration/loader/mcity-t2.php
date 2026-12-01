@@ -196,6 +196,96 @@ class MCity_T2_Command {
 		} else {
 			$this->rec( 'INFO', 'T2-11 post_section', 'דולג: פחות משני מונחים בטקסונומיה section' );
 		}
+
+		// ---- בדיקות לטוען הכתבות (T2-12 עד T2-16). כל הפוסטים נעלמים ב-ROLLBACK ----
+		if ( ! defined( 'WP_IMPORTING' ) ) {
+			define( 'WP_IMPORTING', true ); // כמו בטוען: בלי pingback והודעות של תוספים
+		}
+		$mk = function ( $extra ) use ( $sfx ) {
+			return wp_insert_post( wp_slash( array_merge( array( 'post_title' => 'mcl t2 ' . $sfx, 'post_type' => 'post', 'post_status' => 'draft', 'ping_status' => 'closed' ), $extra ) ), true );
+		};
+
+		// T2-12: תאריך פרסום ועדכון ישנים נשמרים, וכתבה ישנה לא הופכת ל-future
+		$pid = $mk( array( 'post_status' => 'publish', 'post_date' => '2015-08-27 10:16:15', 'post_date_gmt' => '2015-08-27 07:16:15' ) );
+		if ( is_int( $pid ) ) {
+			$row0 = $wpdb->get_row( $wpdb->prepare( "SELECT post_status, post_date, post_date_gmt, post_modified FROM {$wpdb->posts} WHERE ID = %d", $pid ), ARRAY_A );
+			$wpdb->update( $wpdb->posts, array( 'post_modified' => '2015-08-27 10:16:15', 'post_modified_gmt' => '2015-08-27 07:16:15' ), array( 'ID' => $pid ) );
+			clean_post_cache( $pid );
+			$mod = $wpdb->get_var( $wpdb->prepare( "SELECT post_modified FROM {$wpdb->posts} WHERE ID = %d", $pid ) );
+			$ok  = 'publish' === $row0['post_status'] && '2015-08-27 10:16:15' === $row0['post_date'] && '2015-08-27 07:16:15' === $row0['post_date_gmt'] && '2015-08-27 10:16:15' === $mod;
+			$this->rec( $ok ? 'PASS' : 'FAIL', 'T2-12 old dates', 'status ' . $row0['post_status'] . ' date ' . $row0['post_date'] . ' gmt ' . $row0['post_date_gmt'] . ' | post_modified אחרי wp_insert_post: ' . $row0['post_modified'] . ' (נכתב מחדש ל-' . $mod . ')' );
+		} else {
+			$this->rec( 'FAIL', 'T2-12 old dates', is_wp_error( $pid ) ? $pid->get_error_message() : 'יצירת פוסט נכשלה' );
+		}
+
+		// T2-13: kses. בלי משתמש מחובר iframe ו-style עלולים להימחק מהגוף. הטוען מסיר את המסננים
+		$html = '<p style="text-align: justify;">א</p><iframe src="https://www.youtube.com/embed/abcdefghijk" width="560" height="315"></iframe>';
+		$p1   = $mk( array( 'post_content' => $html ) );
+		$g1   = is_int( $p1 ) ? (string) get_post_field( 'post_content', $p1, 'raw' ) : '';
+		$this->rec( 'INFO', 'T2-13 kses as-is', 'iframe ' . ( false !== strpos( $g1, '<iframe' ) ? 'נשמר' : 'נמחק' ) . ', style ' . ( false !== strpos( $g1, 'style=' ) ? 'נשמר' : 'נמחק' ) . ' (משתמש נוכחי: ' . get_current_user_id() . '; אם נמחק, זה בדיוק למה הטוען מסיר את המסננים)' );
+		kses_remove_filters();
+		$p2 = $mk( array( 'post_content' => $html ) );
+		$g2 = is_int( $p2 ) ? (string) get_post_field( 'post_content', $p2, 'raw' ) : '';
+		kses_init();
+		$this->rec( ( false !== strpos( $g2, '<iframe' ) && false !== strpos( $g2, 'style=' ) ) ? 'PASS' : 'FAIL', 'T2-13 kses removed', 'iframe ו-style נשמרים אחרי kses_remove_filters' );
+
+		// T2-14: slug עברי ארוך. וורדפרס מקודד באחוזים ועלול לחתוך (חיוני למדיניות ה-slug, X19)
+		$slug = 'לא-ידע-שמדובר-בעיסוי-רפואי-פלילים-ועוד-מילים-ארוכות-כדי-לעבור-מאה-תווים-בקידוד-אחוזים-ולראות-אם-נחתך-' . $sfx;
+		$p3   = $mk( array( 'post_status' => 'publish', 'post_name' => $slug ) );
+		if ( is_int( $p3 ) ) {
+			$stored = (string) get_post_field( 'post_name', $p3 );
+			$dec    = rawurldecode( $stored );
+			$this->rec( $dec === $slug ? 'PASS' : 'INFO', 'T2-14 long hebrew slug', 'ביקשנו ' . mb_strlen( $slug ) . ' תווים, נשמרו ' . mb_strlen( $dec ) . ' (מקודד ' . strlen( $stored ) . ' בתים)' . ( $dec === $slug ? '' : '. נחתך: מדיניות עברית מלאה תיצור שינויים בכתובות (X19)' ) );
+		}
+
+		// T2-15: mct_forward ו-mct_reverse של המעצב: צורת התוצאה (הטוען לא כותב כלום אם הצורה לא מוכרת)
+		if ( function_exists( 'mct_forward' ) && function_exists( 'mct_reverse' ) ) {
+			try {
+				$res = mct_forward( array( 'modiin' ), array( 'news' ) );
+				$this->rec( 'INFO', 'T2-15 mct_forward result', wp_json_encode( $res, JSON_UNESCAPED_UNICODE ) );
+				$by = mcl_normalize_forward(
+					$res,
+					static function ( $tid ) { $t = get_term( $tid ); return ( $t && ! is_wp_error( $t ) ) ? $t->taxonomy : null; },
+					static function ( $tax, $sl ) { $t = get_term_by( 'slug', $sl, $tax ); return $t ? (int) $t->term_id : null; }
+				);
+				$this->rec( null === $by ? 'FAIL' : 'PASS', 'T2-15 forward shape', null === $by ? 'צורה לא מוכרת, הטוען לא יכתוב קטגוריות. שלחו את הפלט' : 'זוהתה: ' . wp_json_encode( $by ) );
+				if ( $by ) {
+					$p4 = $mk( array() );
+					foreach ( $by as $tax => $ids ) {
+						wp_set_object_terms( $p4, $ids, $tax, false );
+					}
+					$back = mct_reverse( $p4 );
+					$m    = mcl_reverse_matches( $back, array( 'modiin' ), array( 'news' ) );
+					$this->rec( true === $m ? 'PASS' : 'INFO', 'T2-15 reverse', 'mct_reverse החזיר ' . wp_json_encode( $back, JSON_UNESCAPED_UNICODE ) . ( true === $m ? ' (תואם)' : ( null === $m ? ' (צורה לא מוכרת)' : ' (לא תואם: התיבה תציג "נעולה")' ) ) );
+				}
+			} catch ( \Throwable $e ) {
+				$this->rec( 'FAIL', 'T2-15 forward/reverse', $e->getMessage() );
+			}
+		} else {
+			$this->rec( 'INFO', 'T2-15 forward/reverse', 'mct_forward או mct_reverse לא קיימות (תוסף mcity-tools לא פעיל)' );
+		}
+
+		// T2-16: לוכסנים. wp_insert_post ו-update_*_meta מסירים לוכסנים, ולכן הטוען משתמש ב-wp_slash. מטא של JSON (למשל _mc_legacy_minisite) מכיל \" ונהרס בלי זה
+		$raw  = 'say \\"hi\\" a\\\\b';
+		$json = '{"k":"v \\"q\\""}';
+		$ps   = $mk( array( 'post_content' => $raw ) );
+		$gs   = is_int( $ps ) ? (string) get_post_field( 'post_content', $ps, 'raw' ) : '';
+		$this->rec( $gs === $raw ? 'PASS' : 'FAIL', 'T2-16 post content with wp_slash', 'נשמר ' . ( $gs === $raw ? 'במדויק' : 'שונה: ' . $gs ) );
+		$pu = wp_insert_post( array( 'post_title' => 'mcl t2 noslash ' . $sfx, 'post_type' => 'post', 'post_status' => 'draft', 'post_content' => $raw ), true );
+		$gu = is_int( $pu ) ? (string) get_post_field( 'post_content', $pu, 'raw' ) : '';
+		$this->rec( 'INFO', 'T2-16 post content without wp_slash', $gu === $raw ? 'נשמר במדויק (wp_slash לא נחוץ)' : 'השתנה (כצפוי, wp_slash נחוץ): ' . $gu );
+		update_post_meta( $ps, 'mcl_t2_json', wp_slash( $json ) );
+		$gm = (string) get_post_meta( $ps, 'mcl_t2_json', true );
+		$this->rec( $gm === $json ? 'PASS' : 'FAIL', 'T2-16 post meta json with wp_slash', $gm === $json ? 'נשמר במדויק' : 'שונה: ' . $gm );
+		update_post_meta( $ps, 'mcl_t2_json2', $json );
+		$gm2 = (string) get_post_meta( $ps, 'mcl_t2_json2', true );
+		$this->rec( 'INFO', 'T2-16 post meta json without wp_slash', $gm2 === $json ? 'נשמר במדויק' : 'השתנה: ' . $gm2 );
+		update_user_meta( $a, 'mcl_t2_json', wp_slash( $json ) );
+		$gum = (string) get_user_meta( $a, 'mcl_t2_json', true );
+		$this->rec( $gum === $json ? 'PASS' : 'FAIL', 'T2-16 user meta json with wp_slash', $gum === $json ? 'נשמר במדויק' : 'שונה: ' . $gum );
+		$u1 = wp_insert_user( array( 'user_login' => $login( 'slash1' ), 'user_pass' => wp_generate_password(), 'description' => $raw ) );
+		$u2 = wp_insert_user( wp_slash( array( 'user_login' => $login( 'slash2' ), 'user_pass' => wp_generate_password(), 'description' => $raw ) ) );
+		$this->rec( 'INFO', 'T2-16 user description', 'בלי wp_slash: ' . ( is_int( $u1 ) ? wp_json_encode( get_user_meta( $u1, 'description', true ) ) : 'שגיאה' ) . ' | עם wp_slash: ' . ( is_int( $u2 ) ? wp_json_encode( get_user_meta( $u2, 'description', true ) ) : 'שגיאה' ) . ' | מקור: ' . wp_json_encode( $raw ) );
 	}
 }
 

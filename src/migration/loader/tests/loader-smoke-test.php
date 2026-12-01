@@ -9,6 +9,7 @@
 define( 'ABSPATH', __DIR__ . '/' );
 define( 'WP_CLI', true );
 define( 'WPMU_PLUGIN_DIR', __DIR__ );
+define( 'WP_CONTENT_DIR', dirname( __DIR__ ) );
 define( 'ARRAY_A', 'ARRAY_A' );
 define( 'ARRAY_N', 'ARRAY_N' );
 define( 'OBJECT', 'OBJECT' );
@@ -34,8 +35,28 @@ class FakeWpdb {
 	public $engine = 'InnoDB';
 	function query( $q ) { $this->queries[] = $q; return 1; }
 	function prepare( $sql, ...$a ) { return vsprintf( str_replace( array( '%s', '%d' ), array( "'%s'", '%d' ), $sql ), $a ); }
-	function get_var( $q ) { return 0; }
+	function get_var( $q ) {
+		if ( preg_match( '/SELECT post_modified FROM .* WHERE ID = (\d+)/', $q, $m ) ) { return $GLOBALS['S']['posts'][ (int) $m[1] ]['post_modified'] ?? null; }
+		return 0;
+	}
+	function get_row( $q, $t = 'OBJECT' ) {
+		if ( preg_match( '/WHERE ID = (\d+)/', $q, $m ) ) { return $GLOBALS['S']['posts'][ (int) $m[1] ] ?? null; }
+		return null;
+	}
+	function update( $table, $data, $where ) {
+		if ( $table === $this->posts && isset( $where['ID'] ) ) { $GLOBALS['S']['posts'][ (int) $where['ID'] ] = array_merge( $GLOBALS['S']['posts'][ (int) $where['ID'] ], $data ); return 1; }
+		return 0;
+	}
 	function get_results( $q, $t = 'OBJECT' ) {
+		if ( false !== strpos( $q, "meta_key = '_mc_legacy_key'" ) ) {
+			$rows = array();
+			if ( false !== strpos( $q, 'usermeta' ) ) {
+				foreach ( $GLOBALS['S']['meta'] as $id => $m ) { if ( isset( $m['_mc_legacy_key'] ) ) { $rows[] = array( 'id' => $id, 'k' => $m['_mc_legacy_key'] ); } }
+			} else {
+				foreach ( $GLOBALS['S']['pmeta'] as $id => $m ) { if ( isset( $m['_mc_legacy_key'] ) ) { $rows[] = array( 'id' => $id, 'k' => $m['_mc_legacy_key'] ); } }
+			}
+			return $rows;
+		}
 		if ( false !== strpos( $q, 'information_schema' ) ) {
 			return array_map( function ( $t ) { return array( 't' => $t, 'e' => $this->engine, 'approx_rows' => 1 ); }, array( 'rca_users', 'rca_usermeta', 'rca_posts' ) );
 		}
@@ -45,7 +66,7 @@ class FakeWpdb {
 $wpdb = new FakeWpdb();
 
 // ---------- דמה של וורדפרס ----------
-$GLOBALS['S'] = array( 'users' => array(), 'meta' => array(), 'next' => 100, 'filters' => array(), 'terms_rel' => array(), 'posts' => array() );
+$GLOBALS['S'] = array( 'users' => array(), 'meta' => array(), 'next' => 100, 'filters' => array(), 'terms_rel' => array(), 'posts' => array(), 'pmeta' => array(), 'kses' => true, 'next_post' => 5000, 'last_forward' => array( array(), array() ) );
 function home_url() { return 'https://mcityportal.ussl.co.il'; }
 function wp_parse_url( $u, $c = -1 ) { return parse_url( $u, $c ); }
 function esc_sql( $s ) { return addslashes( $s ); }
@@ -70,7 +91,9 @@ function wp_insert_user( $d ) {
 	$S['meta'][ $id ]  = array();
 	return $id;
 }
-function update_user_meta( $id, $k, $v ) { $GLOBALS['S']['meta'][ $id ][ $k ] = $v; }
+function wp_slash( $v ) { return is_array( $v ) ? array_map( 'wp_slash', $v ) : ( is_string( $v ) ? addslashes( $v ) : $v ); }
+function wp_unslash( $v ) { return is_array( $v ) ? array_map( 'wp_unslash', $v ) : ( is_string( $v ) ? stripslashes( $v ) : $v ); }
+function update_user_meta( $id, $k, $v ) { $GLOBALS['S']['meta'][ $id ][ $k ] = wp_unslash( $v ); }
 function get_user_meta( $id, $k, $single = false ) { return $GLOBALS['S']['meta'][ $id ][ $k ] ?? ''; }
 function get_userdata( $id ) { $u = $GLOBALS['S']['users'][ $id ]; return (object) array_merge( array( 'user_nicename' => 'x' ), $u ); }
 function update_field( $key, $value, $post ) {
@@ -88,12 +111,34 @@ function acf_get_fields( $g ) { $o = array(); for ( $i = 0; $i < 14; $i++ ) { $o
 function acf_validate_value( $v, $f, $i ) { return '' !== $v; }
 function acf_reset_validation_errors() {}
 function acf_get_validation_errors() { return array(); }
-function get_terms( $a ) { return array( 11, 12 ); }
+function get_terms( $a ) { return 'ids' === ( $a['fields'] ?? '' ) ? array( 11, 12 ) : array( (object) array( 'term_id' => 11, 'slug' => 's11', 'name' => 'n11', 'parent' => 0 ), (object) array( 'term_id' => 12, 'slug' => 's12', 'name' => 'n12', 'parent' => 11 ) ); }
 function wp_get_object_terms( $id, $tax, $a = array() ) { return array( 11, 12 ); }
 function wp_set_object_terms( $id, $t, $tax ) { return $t; }
 function get_objects_in_term( $t, $tax ) { return array(); }
 function get_post( $id ) { return null; }
-function wp_insert_post( $a ) { return 9001; }
+function wp_insert_post( $a, $err = false ) {
+	$S = &$GLOBALS['S'];
+	$a = wp_unslash( $a ); // כמו וורדפרס: מצפה לנתונים עם לוכסנים ומסיר אותם
+	if ( isset( $a['ID'] ) ) { $id = $a['ID']; } else { $id = $S['next_post']++; $S['posts'][ $id ] = array( 'ID' => $id ); $S['pmeta'][ $id ] = array(); }
+	if ( ! $S['kses'] && false ) { }
+	if ( $S['kses'] && isset( $a['post_content'] ) ) { $a['post_content'] = preg_replace( '#<iframe.*?</iframe>#s', '', $a['post_content'] ); $a['post_content'] = str_replace( ' style="text-align: justify;"', '', $a['post_content'] ); }
+	if ( isset( $a['post_name'] ) ) { $a['post_name'] = rawurlencode( $a['post_name'] ); }
+	$a['post_modified'] = '2026-12-01 12:00:00'; // וורדפרס מתעלם מ-post_modified שנשלח
+	$S['posts'][ $id ] = array_merge( $S['posts'][ $id ], $a );
+	return $id;
+}
+function get_post_field( $f, $id, $ctx = 'display' ) { return $GLOBALS['S']['posts'][ $id ][ $f ] ?? ''; }
+function clean_post_cache( $id ) {}
+function update_post_meta( $id, $k, $v ) { $GLOBALS['S']['pmeta'][ $id ][ $k ] = wp_unslash( $v ); }
+function get_post_meta( $id, $k, $single = false ) { return $GLOBALS['S']['pmeta'][ $id ][ $k ] ?? ''; }
+function kses_remove_filters() { $GLOBALS['S']['kses'] = false; }
+function kses_init() { $GLOBALS['S']['kses'] = true; }
+function wp_defer_comment_counting( $b ) {}
+function get_current_user_id() { return 0; }
+function get_term( $id ) { $m = array( 10 => 'category', 20 => 'cat-2' ); return isset( $m[ $id ] ) ? (object) array( 'term_id' => $id, 'taxonomy' => $m[ $id ] ) : null; }
+function get_user_by( $f, $v ) { return ( 'login' === $f && 'kobi' === $v ) || ( 'id' === $f && 7 === (int) $v ) ? (object) array( 'ID' => 7 ) : false; }
+function mct_forward( $cities, $topics ) { $GLOBALS['S']['last_forward'] = array( $cities, $topics ); return array( 'category' => array( 10 ), 'cat-2' => array( 20 ) ); }
+function mct_reverse( $id ) { return array( 'cities' => $GLOBALS['S']['last_forward'][0], 'topics' => $GLOBALS['S']['last_forward'][1] ); }
 function wp_roles() { return (object) array( 'roles' => array( 'author' => array(), 'contributor' => array(), 'editor' => array() ) ); }
 function wp_count_terms( $a ) { return 5; }
 function taxonomy_exists( $t ) { return true; }
@@ -164,6 +209,89 @@ ok( in_array( 'ROLLBACK', $wpdb->queries, true ) && ! in_array( 'COMMIT', $wpdb-
 $t2log = implode( "\n", WP_CLI::$log );
 if ( getenv( 'SHOW_T2' ) ) { echo $t2log, "\n"; }
 ok( false !== strpos( $t2log, 'T2-1 users without email' ) && false !== strpos( $t2log, 'T2-8 mail blocked' ), 'T2 reached its last tests' );
+
+
+// ======================== טוען כתבות ========================
+$base = array( 'kind' => 'article', 'status' => 'publish', 'title' => 'כותרת', 'content' => '<p>גוף \"ציטוט\" a\\b</p>', 'excerpt' => 'תקציר', 'slug' => 'כותרת',
+	'post_date' => '2015-08-27 10:16:15', 'post_date_gmt' => '2015-08-27 07:16:15', 'post_modified' => '2016-01-01 10:00:00', 'post_modified_gmt' => '2016-01-01 08:00:00',
+	'cities' => array( 'modiin' ), 'topics' => array( 'news' ), 'topic_primary' => 'news', 'legacy_sections' => array( array( 'id' => 14, 'kind' => 'news', 'name' => 'חדשות' ) ),
+	'hold' => array(), 'flags' => array(), 'refs' => array() );
+$arts = array(
+	array_merge( $base, array( 'key' => 'article:1', 'legacy_id' => 1, 'author' => 'expert:1' ) ),
+	array_merge( $base, array( 'key' => 'article:2', 'legacy_id' => 2, 'author' => 'writer:1', 'status' => 'draft' ) ),
+	array_merge( $base, array( 'key' => 'article:3', 'legacy_id' => 3, 'author' => 'staff:mcity' ) ),
+	array_merge( $base, array( 'key' => 'article:4', 'legacy_id' => 4, 'author' => 'staff:marketing' ) ),
+	array_merge( $base, array( 'key' => 'article:5', 'legacy_id' => 5, 'author' => 'expert:1', 'hold' => array( 'section_excluded' ) ) ),
+	array_merge( $base, array( 'key' => 'article:6', 'legacy_id' => 6, 'author' => 'expert:99' ) ),
+	array_merge( $base, array( 'key' => 'article:7', 'legacy_id' => 7, 'author' => 'expert:1', 'status' => 'pending' ) ),
+);
+$atmp = tempnam( sys_get_temp_dir(), 'mca' );
+file_put_contents( $atmp, implode( "\n", array_map( 'json_encode', $arts ) ) . "\n" );
+$H = 'mcityportal.ussl.co.il';
+$last_report = function () { $l = array_values( array_filter( WP_CLI::$log, function ( $x ) { return '{' === ( $x[0] ?? '' ); } ) ); return json_decode( end( $l ), true ); };
+$reset_posts = function () { $GLOBALS['S']['posts'] = array(); $GLOBALS['S']['pmeta'] = array(); $GLOBALS['S']['next_post'] = 5000; };
+$reset_posts();
+
+ok( false !== fails( function () use ( $cli, $atmp ) { $cli->load_articles( array(), array( 'file' => $atmp ) ); } ), 'articles: missing --allow-host stops' );
+ok( false !== fails( function () use ( $cli, $atmp, $H ) { $cli->load_articles( array(), array( 'file' => $atmp, 'allow-host' => $H, 'staff-map' => 'oops' ) ); } ), 'articles: bad --staff-map stops' );
+ok( false !== fails( function () use ( $cli, $atmp, $H ) { $cli->load_articles( array(), array( 'file' => $atmp, 'allow-host' => $H, 'staff-map' => 'staff:mcity=nobody' ) ); } ), 'articles: unknown staff user stops' );
+ok( false !== fails( function () use ( $cli, $atmp, $H ) { $cli->load_articles( array(), array( 'file' => $atmp, 'allow-host' => $H, 'since' => 'yesterday' ) ); } ), 'articles: bad --since stops' );
+
+$wpdb->queries = array();
+$cli->load_articles( array(), array( 'file' => $atmp, 'allow-host' => $H, 'staff-map' => 'staff:mcity=kobi' ) );
+$r = $last_report();
+ok( in_array( 'ROLLBACK', $wpdb->queries, true ) && ! in_array( 'COMMIT', $wpdb->queries, true ), 'articles dry-run rolls back' );
+ok( 7 === $r['stats']['seen'] && 3 === $r['stats']['created'] && 0 === $r['stats']['errors'], 'articles: 3 created (expert, writer, mapped staff)' );
+ok( 1 === ( $r['skipped']['staff_author_unmapped:staff:marketing'] ?? 0 ) && 1 === ( $r['skipped']['author_user_missing'] ?? 0 ) && 1 === ( $r['skipped']['hold:section_excluded'] ?? 0 ) && 1 === ( $r['skipped']['bad_status:pending'] ?? 0 ), 'articles: skips (unmapped staff, missing author, hold, pending)' );
+ok( 3 === $r['terms']['forward_written'] && 3 === $r['terms']['reverse_ok'] && 0 === $r['terms']['reverse_mismatch'], 'articles: terms through mct_forward and round trip ok' );
+ok( false === $GLOBALS['S']['kses'], 'articles: kses filters removed' );
+ok( defined( 'WP_IMPORTING' ), 'articles: WP_IMPORTING defined' );
+ok( array( 'article:6 ← expert:99' ) === $r['author_missing_examples'], 'articles: missing author example listed' );
+
+// תוכן ומטא אחרי הלוך-חזור של לוכסנים, תאריכים, ושהמשתמש של הצוות הוא המשתמש הממופה
+$pid1 = array_search( 'article:1', array_column( $GLOBALS['S']['pmeta'], '_mc_legacy_key' ) );
+$ids  = array_keys( $GLOBALS['S']['pmeta'] );
+$byk  = array(); foreach ( $GLOBALS['S']['pmeta'] as $id => $m ) { $byk[ $m['_mc_legacy_key'] ] = $id; }
+ok( $base['content'] === $GLOBALS['S']['posts'][ $byk['article:1'] ]['post_content'], 'articles: content with backslashes survives wp_slash round trip' );
+ok( mcl_json( $base['legacy_sections'] ) === $GLOBALS['S']['pmeta'][ $byk['article:1'] ]['_mc_legacy_sections'], 'articles: json meta survives round trip' );
+ok( 'תקציר' === $GLOBALS['S']['pmeta'][ $byk['article:1'] ]['_yoast_wpseo_metadesc'], 'articles: yoast description written' );
+ok( '2016-01-01 10:00:00' === $GLOBALS['S']['posts'][ $byk['article:1'] ]['post_modified'], 'articles: post_modified rewritten after insert' );
+ok( 7 === $GLOBALS['S']['posts'][ $byk['article:3'] ]['post_author'], 'articles: staff:mcity written under the mapped user' );
+ok( 'draft' === $GLOBALS['S']['posts'][ $byk['article:2'] ]['post_status'] && ! in_array( 'pending', array_column( $GLOBALS['S']['posts'], 'post_status' ), true ), 'articles: no pending posts' );
+ok( 'ping_status' && 'closed' === $GLOBALS['S']['posts'][ $byk['article:1'] ]['ping_status'], 'articles: pingbacks closed' );
+ok( array( array( 'modiin' ), array( 'news' ) ) === $GLOBALS['S']['last_forward'], 'articles: mct_forward called with slug lists' );
+
+// כתיבה אמיתית אחרי "ביטול" (הדמה לא מבטלת, לכן מאפסים), הרצה חוזרת, ו---update
+$reset_posts();
+$wpdb->queries = array();
+$cli->load_articles( array(), array( 'file' => $atmp, 'allow-host' => $H, 'staff-map' => 'staff:mcity=kobi', 'commit' => true, 'batch' => 2 ) );
+ok( in_array( 'COMMIT', $wpdb->queries, true ), 'articles: --commit commits' );
+ok( 2 <= count( array_filter( $wpdb->queries, function ( $q ) { return 'COMMIT' === $q; } ) ), 'articles: commits in batches' );
+$cnt = count( $GLOBALS['S']['posts'] );
+$cli->load_articles( array(), array( 'file' => $atmp, 'allow-host' => $H, 'staff-map' => 'staff:mcity=kobi', 'commit' => true ) );
+$r = $last_report();
+ok( $cnt === count( $GLOBALS['S']['posts'] ) && 3 === $r['stats']['exists_skipped'] && 0 === $r['stats']['created'], 'articles: second run creates nothing (idempotent, existing skipped)' );
+$cli->load_articles( array(), array( 'file' => $atmp, 'allow-host' => $H, 'staff-map' => 'staff:mcity=kobi', 'commit' => true, 'update' => true ) );
+$r = $last_report();
+ok( $cnt === count( $GLOBALS['S']['posts'] ) && 3 === $r['stats']['updated'], 'articles: --update refreshes existing without duplicates' );
+
+// --since, --offset, --limit
+$cli->load_articles( array(), array( 'file' => $atmp, 'allow-host' => $H, 'staff-map' => 'staff:mcity=kobi', 'since' => '2017-01-01' ) );
+ok( 0 === $last_report()['stats']['seen'], 'articles: --since filters old records' );
+$cli->load_articles( array(), array( 'file' => $atmp, 'allow-host' => $H, 'staff-map' => 'staff:mcity=kobi', 'since' => '2016-01-01' ) );
+ok( 7 === $last_report()['stats']['seen'], 'articles: --since keeps records modified on that date' );
+$cli->load_articles( array(), array( 'file' => $atmp, 'allow-host' => $H, 'offset' => 5, 'limit' => 1 ) );
+ok( 1 === $last_report()['stats']['seen'], 'articles: --offset and --limit' );
+$reset_posts();
+$cli->load_articles( array(), array( 'file' => $atmp, 'allow-host' => $H, 'staff-map' => 'staff:mcity=kobi', 'skip-terms' => true ) );
+ok( 0 === $last_report()['terms']['forward_written'], 'articles: --skip-terms writes no categories' );
+
+// קטגוריות שנכתבות בצורה לא מוכרת: לא כותבים, ומדווחים
+$wpdb->queries = array();
+$wpdb->engine = 'MyISAM';
+ok( false !== fails( function () use ( $cli, $atmp, $H ) { $cli->load_articles( array(), array( 'file' => $atmp, 'allow-host' => $H ) ); } ), 'articles: dry-run refuses MyISAM' );
+$wpdb->engine = 'InnoDB';
+ok( false !== fails( function () use ( $cli, $atmp, $H ) { $cli->load_articles( array(), array( 'file' => $atmp, 'allow-host' => $H, 'limit' => 9999 ) ); } ), 'articles: dry-run limit above 5000 refused' );
 
 echo $fail ? "$fail of $n checks FAILED\n" : "OK: $n checks passed\n";
 exit( $fail ? 1 : 0 );

@@ -98,6 +98,74 @@ check( 'load' === $p['action'] && 'contributor' === $p['user']['role'] && empty(
 check( array( '5', '15' ) === mcl_city_value( array( 15, 5, 5 ) ), 'city value: sorted unique strings' );
 check( mcl_is_string_id_array( array( '5', '15' ) ) && ! mcl_is_string_id_array( array( 5, 15 ) ) && ! mcl_is_string_id_array( array() ), 'string id array detector' );
 
+// 10. כתבות
+$art = array(
+	'key' => 'article:334', 'kind' => 'article', 'legacy_id' => 334, 'legacy_url' => '58884', 'title' => 'כותרת', 'seo_title' => null,
+	'excerpt' => 'תקציר', 'content' => '<p>גוף</p>', 'status' => 'publish', 'slug' => 'כותרת', 'author' => 'writer:34', 'author_source' => 'writer',
+	'post_date' => '2015-08-27 10:16:15', 'post_date_gmt' => '2015-08-27 07:16:15', 'post_modified' => '2016-01-01 10:00:00', 'post_modified_gmt' => '2016-01-01 08:00:00',
+	'cities' => array( 'modiin', 'drom-hasharon', 'modiin' ), 'topics' => array( 'news', 'body-and-soul' ), 'topic_primary' => 'body-and-soul',
+	'legacy_sections' => array( array( 'id' => 14, 'kind' => 'news', 'name' => 'חדשות' ) ), 'image_file' => 'a.jpg', 'image_credit' => 'צילום: פלוני',
+	'hide_date' => true, 'related_legacy_ids' => array( 5, 6 ), 'refs' => array( 'youtube' => array( 'abc' ), 'inline_images' => array( 'x.jpg' ) ),
+	'marketing_kind' => null, 'flags' => array( 'multi_topic' ), 'hold' => array(),
+);
+$p = mcl_plan_article( $art );
+check( 'load' === $p['action'] && 'publish' === $p['post']['post_status'] && 'post' === $p['post']['post_type'], 'article loads as post/publish' );
+check( 'closed' === $p['post']['ping_status'], 'pingbacks closed' );
+check( 'writer:34' === $p['author_key'], 'author key passed through' );
+check( array( 'drom-hasharon', 'modiin' ) === $p['city_slugs'] && array( 'body-and-soul', 'news' ) === $p['topic_slugs'], 'cities and topics unique and sorted' );
+check( '2016-01-01 10:00:00' === $p['modified']['post_modified'] && '2016-01-01 08:00:00' === $p['modified']['post_modified_gmt'], 'modified dates kept separately' );
+check( 'body-and-soul' === $p['meta']['_mc_legacy_topic_primary'] && '["body-and-soul","news"]' === $p['meta']['_mc_legacy_topics'], 'topic_primary and full topics kept as legacy meta' );
+check( 'article:334' === $p['meta']['_mc_legacy_key'] && '334' === $p['meta']['_mc_legacy_id'] && '58884' === $p['meta']['_mc_legacy_url'], 'legacy identifiers' );
+check( '1' === $p['meta']['_mc_legacy_hide_date'] && '[5,6]' === $p['meta']['_mc_legacy_related'] && '["abc"]' === $p['meta']['_mc_legacy_youtube'], 'legacy private meta (decision 87)' );
+check( 'תקציר' === $p['yoast']['_yoast_wpseo_metadesc'] && ! isset( $p['yoast']['_yoast_wpseo_title'] ), 'yoast description from excerpt, no title when seo_title empty' );
+check( in_array( 'post_section_not_written', $p['notes'], true ) && in_array( 'inline_images_not_rewritten', $p['notes'], true ) && in_array( 'thumbnail_not_written', $p['notes'], true ), 'notes for what is not written yet' );
+$a2 = $art; $a2['seo_title'] = 'כותרת SEO';
+check( 'כותרת SEO' === mcl_plan_article( $a2 )['yoast']['_yoast_wpseo_title'], 'seo_title goes to yoast' );
+foreach ( array( 'pending', 'future', 'private', 'trash', '' ) as $bad ) {
+	$a3 = $art; $a3['status'] = $bad;
+	$p3 = mcl_plan_article( $a3 );
+	check( 'skip' === $p3['action'], 'status "' . $bad . '" is refused (decision 92: never pending)' );
+}
+$a3 = $art; $a3['status'] = 'draft';
+check( 'draft' === mcl_plan_article( $a3 )['post']['post_status'], 'draft allowed' );
+$a3 = $art; $a3['hold'] = array( 'section_excluded' );
+check( 'hold:section_excluded' === mcl_plan_article( $a3 )['reason'], 'held article skipped' );
+$a3 = $art; $a3['post_date'] = '2015-08-27';
+check( 'bad_post_date' === mcl_plan_article( $a3 )['reason'], 'bad date refused' );
+$a3 = $art; $a3['cities'] = array(); $a3['topics'] = array();
+check( in_array( 'default_category_only', mcl_plan_article( $a3 )['notes'], true ), 'no city and no topic = default category' );
+$a3 = $art; $a3['slug'] = '';
+$p3 = mcl_plan_article( $a3 );
+check( ! isset( $p3['post']['post_name'] ) && in_array( 'no_slug', $p3['notes'], true ), 'empty slug is omitted (wordpress derives it)' );
+$a3 = $art; unset( $a3['modified'], $a3['post_modified'], $a3['post_modified_gmt'] );
+check( '2015-08-27 10:16:15' === mcl_plan_article( $a3 )['modified']['post_modified'], 'modified falls back to post_date' );
+
+// 11. מפת חתימות צוות
+check( array() === mcl_parse_staff_map( '' ), 'empty staff map' );
+check( array( 'staff:mcity' => 'kobi', 'staff:marketing' => '12' ) === mcl_parse_staff_map( 'staff:mcity=kobi, staff:marketing=12' ), 'staff map parsed' );
+foreach ( array( 'mcity=kobi', 'staff:mcity=', '=x', 'staff:mcity', 'staff:a=b,oops' ) as $bad ) {
+	check( null === mcl_parse_staff_map( $bad ), 'bad staff map rejected: ' . $bad );
+}
+
+// 12. mct_forward: צורות תוצאה
+$tax_of = static function ( $id ) { return array( 10 => 'category', 11 => 'category', 20 => 'cat-2' )[ $id ] ?? null; };
+$id_of  = static function ( $tax, $slug ) { return array( 'category:modiin' => 10, 'cat-2:news' => 20 )[ $tax . ':' . $slug ] ?? null; };
+check( array( 'category' => array( 10, 11 ), 'cat-2' => array( 20 ) ) === mcl_normalize_forward( array( 10, '11', 20 ), $tax_of, $id_of ), 'forward: flat term ids grouped by taxonomy' );
+check( array( 'category' => array( 10 ), 'cat-2' => array( 20 ) ) === mcl_normalize_forward( array( 'category' => array( 10 ), 'cat-2' => array( '20' ) ), $tax_of, $id_of ), 'forward: taxonomy => ids' );
+check( array( 'category' => array( 10 ), 'cat-2' => array( 20 ) ) === mcl_normalize_forward( array( 'category' => array( 'modiin' ), 'cat-2' => array( 'news' ) ), $tax_of, $id_of ), 'forward: taxonomy => slugs' );
+check( array() === mcl_normalize_forward( array(), $tax_of, $id_of ), 'forward: empty result is valid' );
+check( null === mcl_normalize_forward( array( 'x' ), $tax_of, $id_of ), 'forward: flat strings are not guessed' );
+check( null === mcl_normalize_forward( array( 999 ), $tax_of, $id_of ), 'forward: unknown term id is refused' );
+check( null === mcl_normalize_forward( array( 'category' => array( 'nope' ) ), $tax_of, $id_of ), 'forward: unknown slug is refused' );
+check( null === mcl_normalize_forward( 'str', $tax_of, $id_of ) && null === mcl_normalize_forward( null, $tax_of, $id_of ), 'forward: non-array refused' );
+
+// 13. mct_reverse: השוואה
+check( true === mcl_reverse_matches( array( 'cities' => array( 'b', 'a' ), 'topics' => array( 'x' ) ), array( 'a', 'b' ), array( 'x' ) ), 'reverse: assoc match, order ignored' );
+check( false === mcl_reverse_matches( array( 'cities' => array( 'a' ), 'topics' => array( 'x' ) ), array( 'a', 'b' ), array( 'x' ) ), 'reverse: mismatch detected' );
+check( true === mcl_reverse_matches( array( array( 'a' ), array( 'x' ) ), array( 'a' ), array( 'x' ) ), 'reverse: two-element list' );
+check( true === mcl_reverse_matches( array( 'city' => array( 5 ), 'topic' => array() ), array( '5' ), array() ), 'reverse: city/topic keys and int vs string' );
+check( null === mcl_reverse_matches( 'x', array(), array() ) && null === mcl_reverse_matches( array( 'foo' => 1 ), array(), array() ), 'reverse: unknown shape is undecided' );
+
 // 9. פלט אמיתי (אופציונלי)
 $path = getenv( 'MC_USERS_JSONL' );
 if ( $path && is_readable( $path ) ) {
@@ -124,6 +192,38 @@ if ( $path && is_readable( $path ) ) {
 	if ( getenv( 'MC_EXPECT_LOADS' ) ) {
 		check( (int) getenv( 'MC_EXPECT_LOADS' ) === $loads, 'expected loads ' . getenv( 'MC_EXPECT_LOADS' ) . ' got ' . $loads );
 	}
+}
+
+// 14. כתבות מהפלט האמיתי (אופציונלי): MC_ARTICLES_JSONL
+$apath = getenv( 'MC_ARTICLES_JSONL' );
+if ( $apath && is_readable( $apath ) ) {
+	$loads = 0; $skips = array(); $keys = array(); $status = array(); $authors = array(); $multi = 0; $primary_missing = 0;
+	$fh = fopen( $apath, 'r' );
+	while ( false !== ( $line = fgets( $fh ) ) ) {
+		$rec = json_decode( $line, true );
+		$pl  = mcl_plan_article( $rec );
+		if ( 'load' === $pl['action'] ) {
+			$loads++;
+			check( ! isset( $keys[ $rec['key'] ] ), 'duplicate article key ' . $rec['key'] );
+			$keys[ $rec['key'] ] = true;
+			check( in_array( $pl['post']['post_status'], array( 'publish', 'draft' ), true ), 'status ' . $rec['key'] );
+			$status[ $pl['post']['post_status'] ] = ( $status[ $pl['post']['post_status'] ] ?? 0 ) + 1;
+			$k = 0 === strpos( $pl['author_key'], 'staff:' ) ? $pl['author_key'] : preg_replace( '/:.*/', '', $pl['author_key'] );
+			$authors[ $k ] = ( $authors[ $k ] ?? 0 ) + 1;
+			if ( count( $rec['topics'] ) > 1 ) {
+				$multi++;
+				check( ! empty( $rec['topic_primary'] ) && in_array( $rec['topic_primary'], $rec['topics'], true ), 'topic_primary is one of topics ' . $rec['key'] );
+				check( 'news' !== $rec['topic_primary'] || array( 'news' ) === $rec['topics'], 'news is never primary when another topic exists ' . $rec['key'] );
+			}
+			check( ! isset( $pl['post']['post_name'] ) || '' !== $pl['post']['post_name'], 'slug not empty ' . $rec['key'] );
+		} else {
+			$r = preg_replace( '/:.*/', '', $pl['reason'] );
+			$skips[ $r ] = ( $skips[ $r ] ?? 0 ) + 1;
+		}
+	}
+	fclose( $fh );
+	ksort( $skips ); ksort( $authors ); ksort( $status );
+	echo "real articles: load=$loads status=" . json_encode( $status ) . " multi_topic=$multi skips=" . json_encode( $skips ) . " authors=" . json_encode( $authors, JSON_UNESCAPED_UNICODE ) . "\n";
 }
 
 echo $fail ? "$fail of $n checks FAILED\n" : "OK: $n checks passed\n";

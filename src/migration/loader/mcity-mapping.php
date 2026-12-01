@@ -173,3 +173,247 @@ function mcl_is_string_id_array( $stored ) {
 	}
 	return true;
 }
+
+// =====================================================================================================================
+// כתבות. מיפוי טהור: רשומת articles.jsonl ← מה שנכתב לוורדפרס. אותו עיקרון: בלי קריאה לוורדפרס, ניתן לבדיקה עם php בלבד.
+// כללים: docs/10 סעיף 2, החלטות 58 (קטגוריות רק דרך mct_forward), 87 (שדות כתבה לא נדרשים, נשמרים כמטא פרטית),
+// 92 (אסור לייבא pending), 99 (נושא ראשי לרדיו post_section).
+// =====================================================================================================================
+
+/** סטטוסים שמותר לכתוב. pending אסור: כל מעבר ל-pending שולח מייל למנהל האתר ומנפח את המונה (החלטה 92). */
+const MCL_ALLOWED_STATUS = array( 'publish', 'draft' );
+
+/**
+ * @param array $rec  שורה מ-articles.jsonl
+ * @return array {action: load|skip, reason, post: array, modified: array, meta: array, yoast: array, city_slugs, topic_slugs, author_key, notes}
+ *   post_author לא כאן: מזהה המשתמש ידוע רק בוורדפרס (הטוען מחפש לפי author_key).
+ */
+function mcl_plan_article( array $rec ) {
+	$plan = array(
+		'action' => 'skip', 'reason' => '', 'post' => array(), 'modified' => array(), 'meta' => array(), 'yoast' => array(),
+		'city_slugs' => array(), 'topic_slugs' => array(), 'author_key' => '', 'notes' => array(),
+	);
+	if ( ! empty( $rec['hold'] ) ) {
+		$plan['reason'] = 'hold:' . implode( ',', (array) $rec['hold'] );
+		return $plan;
+	}
+	foreach ( array( 'key', 'legacy_id', 'title', 'status', 'post_date', 'post_date_gmt', 'author' ) as $req ) {
+		if ( ! isset( $rec[ $req ] ) || '' === $rec[ $req ] ) {
+			$plan['reason'] = 'missing_' . $req;
+			return $plan;
+		}
+	}
+	if ( ! in_array( $rec['status'], MCL_ALLOWED_STATUS, true ) ) {
+		$plan['reason'] = 'bad_status:' . $rec['status']; // מגן: גם אם הפלט ישתנה, pending לא נכתב
+		return $plan;
+	}
+	foreach ( array( 'post_date', 'post_date_gmt' ) as $d ) {
+		if ( ! preg_match( '/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', (string) $rec[ $d ] ) ) {
+			$plan['reason'] = 'bad_' . $d;
+			return $plan;
+		}
+	}
+
+	$plan['action']     = 'load';
+	$plan['author_key'] = (string) $rec['author'];
+
+	$plan['post'] = array(
+		'post_type'    => 'post',
+		'post_status'  => $rec['status'],
+		'post_title'   => (string) $rec['title'],
+		'post_content' => isset( $rec['content'] ) ? (string) $rec['content'] : '',
+		'post_excerpt' => ( isset( $rec['excerpt'] ) && null !== $rec['excerpt'] ) ? (string) $rec['excerpt'] : '',
+		'post_name'    => isset( $rec['slug'] ) ? (string) $rec['slug'] : '',
+		'post_date'    => $rec['post_date'],
+		'post_date_gmt' => $rec['post_date_gmt'],
+		'ping_status'  => 'closed', // בלי pingback החוצה לקישורים של 32 אלף כתבות
+	);
+	// wp_insert_post מתעלם מ-post_modified שנשלח לו, ולכן הטוען כותב אותו אחר כך ישירות (T2-12 בודק שזה עובד)
+	$plan['modified'] = array(
+		'post_modified'     => isset( $rec['post_modified'] ) && '' !== $rec['post_modified'] ? $rec['post_modified'] : $rec['post_date'],
+		'post_modified_gmt' => isset( $rec['post_modified_gmt'] ) && '' !== $rec['post_modified_gmt'] ? $rec['post_modified_gmt'] : $rec['post_date_gmt'],
+	);
+	if ( '' === $plan['post']['post_name'] ) {
+		$plan['notes'][] = 'no_slug';
+		unset( $plan['post']['post_name'] ); // וורדפרס ייצור מהכותרת
+	}
+
+	$cities = isset( $rec['cities'] ) && is_array( $rec['cities'] ) ? array_values( array_unique( $rec['cities'] ) ) : array();
+	$topics = isset( $rec['topics'] ) && is_array( $rec['topics'] ) ? array_values( array_unique( $rec['topics'] ) ) : array();
+	sort( $cities );
+	sort( $topics );
+	$plan['city_slugs']  = $cities;
+	$plan['topic_slugs'] = $topics;
+	if ( ! $cities && ! $topics ) {
+		$plan['notes'][] = 'default_category_only'; // "מדורים בלבד": ברירת המחדל של וורדפרס, בלי mct_forward
+	}
+
+	// מטא טכני, כל ההיסטוריה נשמרת (החלטה 87: שדות שהאתר החדש לא מציג נשמרים כמטא פרטית)
+	$m              = array();
+	$m['_mc_legacy_key'] = (string) $rec['key'];
+	$m['_mc_legacy_id']  = (string) $rec['legacy_id'];
+	if ( isset( $rec['legacy_url'] ) && '' !== (string) $rec['legacy_url'] ) {
+		$m['_mc_legacy_url'] = (string) $rec['legacy_url'];
+	}
+	$m['_mc_legacy_author_source'] = isset( $rec['author_source'] ) ? (string) $rec['author_source'] : '';
+	if ( ! empty( $rec['legacy_sections'] ) ) {
+		$m['_mc_legacy_sections'] = mcl_json( $rec['legacy_sections'] );
+	}
+	if ( $topics ) {
+		$m['_mc_legacy_topics'] = mcl_json( $topics );
+	}
+	if ( ! empty( $rec['topic_primary'] ) ) {
+		// הכתיבה לשדה post_section (רדיו, טקסונומיה section) תלויה בטבלת התאמה נושא ← מונח מדור שעוד לא קיימת (החלטה 99)
+		$m['_mc_legacy_topic_primary'] = (string) $rec['topic_primary'];
+		$plan['notes'][]               = 'post_section_not_written';
+	}
+	if ( ! empty( $rec['image_file'] ) ) {
+		$m['_mc_legacy_image_file'] = (string) $rec['image_file']; // תמונות: ממתין לצינור התמונות (M4) ולפורמט מהמעצב
+		$plan['notes'][]            = 'thumbnail_not_written';
+	}
+	if ( ! empty( $rec['image_credit'] ) ) {
+		$m['_mc_legacy_image_credit'] = (string) $rec['image_credit'];
+	}
+	if ( ! empty( $rec['hide_date'] ) ) {
+		$m['_mc_legacy_hide_date'] = '1';
+	}
+	if ( ! empty( $rec['related_legacy_ids'] ) ) {
+		$m['_mc_legacy_related'] = mcl_json( array_values( $rec['related_legacy_ids'] ) );
+	}
+	if ( ! empty( $rec['refs']['youtube'] ) ) {
+		$m['_mc_legacy_youtube'] = mcl_json( $rec['refs']['youtube'] );
+	}
+	if ( ! empty( $rec['refs']['inline_images'] ) ) {
+		$plan['notes'][] = 'inline_images_not_rewritten'; // נתיבי /files_media/ בגוף הכתבה עוד לא הוחלפו (M4, M8)
+	}
+	if ( ! empty( $rec['marketing_kind'] ) ) {
+		$m['_mc_legacy_marketing_kind'] = (string) $rec['marketing_kind'];
+	}
+	if ( ! empty( $rec['flags'] ) ) {
+		$m['_mc_legacy_flags'] = mcl_json( array_values( $rec['flags'] ) );
+	}
+	$plan['meta'] = $m;
+
+	// Yoast (החלטה 85): כותרת SEO והפתיח כתיאור
+	if ( ! empty( $rec['seo_title'] ) ) {
+		$plan['yoast']['_yoast_wpseo_title'] = (string) $rec['seo_title'];
+	}
+	if ( '' !== $plan['post']['post_excerpt'] ) {
+		$plan['yoast']['_yoast_wpseo_metadesc'] = $plan['post']['post_excerpt'];
+	}
+	return $plan;
+}
+
+/**
+ * מפת חתימות צוות: "staff:mcity=kobi,staff:marketing=12" ← array(key => login או מזהה). בלי ערך מומצא: מפתח חסר = הכתבות שלו מדולגות.
+ *
+ * @return array|null null אם הפורמט שגוי
+ */
+function mcl_parse_staff_map( $s ) {
+	$out = array();
+	$s   = trim( (string) $s );
+	if ( '' === $s ) {
+		return $out;
+	}
+	foreach ( explode( ',', $s ) as $pair ) {
+		$pair = trim( $pair );
+		$pos  = strpos( $pair, '=' );
+		if ( false === $pos || 0 === $pos || $pos === strlen( $pair ) - 1 ) {
+			return null;
+		}
+		$k = trim( substr( $pair, 0, $pos ) );
+		$v = trim( substr( $pair, $pos + 1 ) );
+		if ( 0 !== strpos( $k, 'staff:' ) || '' === $v ) {
+			return null;
+		}
+		$out[ $k ] = $v;
+	}
+	return $out;
+}
+
+/**
+ * הופך את מה ש-mct_forward החזיר לרשימת מזהי מונחים לפי טקסונומיה, או null אם הצורה לא מוכרת (אז לא כותבים כלום, כי ניחוש ישבור את התיבה).
+ * צורות נתמכות: (א) מערך שטוח של מזהי מונחים, (ב) מערך טקסונומיה ← מזהים או slugs.
+ *
+ * @param mixed    $res          התוצאה של mct_forward
+ * @param callable $tax_of_term  fn(int $term_id): string|null שם הטקסונומיה של מונח
+ * @param callable $id_of_slug   fn(string $taxonomy, string $slug): int|null
+ * @return array|null array(taxonomy => int[])
+ */
+function mcl_normalize_forward( $res, callable $tax_of_term, callable $id_of_slug ) {
+	if ( ! is_array( $res ) ) {
+		return null;
+	}
+	if ( empty( $res ) ) {
+		return array();
+	}
+	$out     = array();
+	$is_list = array_keys( $res ) === range( 0, count( $res ) - 1 );
+	if ( $is_list ) {
+		foreach ( $res as $v ) {
+			if ( ! is_int( $v ) && ! ( is_string( $v ) && ctype_digit( $v ) ) ) {
+				return null;
+			}
+			$tax = $tax_of_term( (int) $v );
+			if ( ! $tax ) {
+				return null;
+			}
+			$out[ $tax ][] = (int) $v;
+		}
+		return $out;
+	}
+	foreach ( $res as $tax => $vals ) {
+		if ( ! is_string( $tax ) || ! is_array( $vals ) ) {
+			return null;
+		}
+		foreach ( $vals as $v ) {
+			if ( is_int( $v ) || ( is_string( $v ) && ctype_digit( $v ) ) ) {
+				$out[ $tax ][] = (int) $v;
+			} elseif ( is_string( $v ) && '' !== $v ) {
+				$id = $id_of_slug( $tax, $v );
+				if ( ! $id ) {
+					return null;
+				}
+				$out[ $tax ][] = (int) $id;
+			} else {
+				return null;
+			}
+		}
+	}
+	return $out;
+}
+
+/**
+ * האם mct_reverse החזיר את אותן ערים ונושאים שהכנסנו. true/false, או null אם הצורה לא מוכרת (לא מכריעים).
+ * צורות: array('cities'=>[], 'topics'=>[]) (גם city/topic) או רשימה של שניים.
+ */
+function mcl_reverse_matches( $back, array $cities, array $topics ) {
+	if ( ! is_array( $back ) ) {
+		return null;
+	}
+	$bc = null;
+	$bt = null;
+	foreach ( array( 'cities', 'city' ) as $k ) {
+		if ( isset( $back[ $k ] ) && is_array( $back[ $k ] ) ) {
+			$bc = $back[ $k ];
+		}
+	}
+	foreach ( array( 'topics', 'topic' ) as $k ) {
+		if ( isset( $back[ $k ] ) && is_array( $back[ $k ] ) ) {
+			$bt = $back[ $k ];
+		}
+	}
+	if ( null === $bc && null === $bt && 2 === count( $back ) && isset( $back[0], $back[1] ) && is_array( $back[0] ) && is_array( $back[1] ) ) {
+		$bc = $back[0];
+		$bt = $back[1];
+	}
+	if ( null === $bc || null === $bt ) {
+		return null;
+	}
+	$norm = static function ( $a ) {
+		$a = array_map( 'strval', array_values( $a ) );
+		sort( $a );
+		return $a;
+	};
+	return $norm( $bc ) === $norm( $cities ) && $norm( $bt ) === $norm( $topics );
+}

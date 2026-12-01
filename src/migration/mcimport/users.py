@@ -9,7 +9,7 @@ from collections import Counter, defaultdict
 
 from .config import RESERVED_SLUGS, load_expert_classes
 from .phpser import as_list, decode_field
-from .textutil import norm_name, slugify, strip_tags
+from .textutil import norm_name, slugify, strip_tags, unescape_db_artifacts
 
 # תחומי פורום שאינם מומחים אמיתיים (מסמך 10 סעיף 4: מעגלי תמיכה, mcity פנימי)
 NON_EXPERT_FIELDS = {92, 99, 100}
@@ -160,8 +160,8 @@ def build_experts(db, domains_map, policy, as_of, classes=None):
         if pflag:
             flags.append("phone_" + pflag)
         m_extra = extra.get(rid, {})
-        bio = (m_extra.get("odot_text") or d.get("minisite_about") or "").strip() or None
-        short_desc = html.unescape(strip_tags(r["description"])) if r["description"] else None
+        bio = unescape_db_artifacts((m_extra.get("odot_text") or d.get("minisite_about") or "").strip(), newline="\n").strip() or None
+        short_desc = html.unescape(strip_tags(unescape_db_artifacts(r["description"]))) if r["description"] else None
         if not bio and short_desc:
             flags.append("bio_missing_short_only")
         minisite = {k[len("minisite_"):]: v for k, v in d.items()
