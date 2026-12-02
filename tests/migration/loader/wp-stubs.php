@@ -139,7 +139,7 @@ function get_term( $id ) { $m = array( 10 => 'category', 20 => 'cat-2' ); return
 function get_user_by( $f, $v ) { return ( 'login' === $f && 'kobi' === $v ) || ( 'id' === $f && 7 === (int) $v ) ? (object) array( 'ID' => 7 ) : false; }
 function mct_forward( $cities, $topics ) { $GLOBALS['S']['last_forward'] = array( $cities, $topics ); return array( 'category' => array( 10 ), 'cat-2' => array( 20 ) ); }
 function mct_cities() { return array( 'modiin', 'ashdod' ); }
-function mct_topics() { return array( 'news' => array( 'חדשות', '', 'category', 'news' ) ); }
+function mct_topics() { return array( 'news' => 1, 'consumption' => 1, 'living-better' => 1, 'body-soul' => 1, 'parents-children' => 1, 'relationships' => 1, 'leisure' => 1, 'culture' => 1, 'events' => 1 ); }
 function mct_reverse( $id ) { return array( 'cities' => $GLOBALS['S']['last_forward'][0], 'topics' => $GLOBALS['S']['last_forward'][1] ); }
 function wp_roles() { return (object) array( 'roles' => array( 'author' => array(), 'contributor' => array(), 'editor' => array() ) ); }
 function wp_count_terms( $a ) { return 5; }

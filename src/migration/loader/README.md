@@ -78,7 +78,7 @@ wp --require=mcity-loader.php mcity load-articles --file=/path/articles.jsonl --
 |---|---|
 | **סטטוס** | `publish` או `draft` בלבד. **`pending` אסור** (החלטה 92): הטוען מסרב ובודק זאת גם בקוד המיפוי |
 | **מחבר** | `expert:N` ו-`writer:N` נמצאים לפי `_mc_legacy_key` של המשתמש (חייבים להיטען קודם). `staff:*` רק לפי `--staff-map`. **בלי מיפוי הכתבות מדולגות**, ואין משתמש מומצא. המשתמש הממופה (למשל MCITY של קובי) לא נכתב ולא משתנה, רק מזהה שלו משמש לשיוך |
-| **קטגוריות** | רק דרך `mct_forward` של המעצב (החלטה 58), ואחר כך בדיקת `mct_reverse`. אם התוצאה בצורה לא מוכרת, **לא נכתב כלום** ונספר ב-`forward_shape_unknown`. בלי עיר ונושא: קטגוריית ברירת המחדל של וורדפרס |
+| **קטגוריות** | רק דרך `mct_forward` של המעצב (החלטה 58), ואחר כך בדיקת `mct_reverse`. **ה-slug של ארבעה נושאים מתורגם למפתח של המעצב** (`MCL_TOPIC_TO_MCT`, החלטה 104), כי `mct_forward` מתעלם בשקט ממפתח לא מוכר. אם התוצאה בצורה לא מוכרת, **לא נכתב כלום** ונספר ב-`forward_shape_unknown`. בלי עיר ונושא: קטגוריית ברירת המחדל של וורדפרס |
 | **תאריכים** | `post_date` ו-`post_date_gmt` נשמרים. `post_modified` נכתב אחרי ההכנסה, כי `wp_insert_post` מתעלם ממנו |
 | **גוף ושדות** | `wp_slash` לפני `wp_insert_post` ו-`update_post_meta`, כי וורדפרס מסיר לוכסנים. `kses_remove_filters()` כדי ש-iframe של יוטיוב ו-style לא יימחקו. `WP_IMPORTING` כדי שלא יישלחו pingback. `ping_status=closed` |
 | **Yoast** | `_yoast_wpseo_title` (אם יש כותרת SEO) ו-`_yoast_wpseo_metadesc` מהפתיח |

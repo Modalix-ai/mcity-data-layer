@@ -191,6 +191,29 @@ const MCL_EXPECTED_CITIES = array( 'ashdod', 'beer-sheva', 'drom-hasharon', 'hai
 const MCL_EXPECTED_TOPICS = array( 'news', 'local-consumption', 'body-and-soul', 'culture-and-leisure', 'parents-and-children', 'relationships' );
 
 /**
+ * הנושאים שלנו (slug של המונחים) ← המפתחות ש-mct_topics() של המעצב מכיר (probe, 02.12). ארבעה מהשישה שונים, ו-mct_forward מתעלם בשקט
+ * ממפתח שאינו מוכר: בלי המיפוי הזה כל הכתבות בצרכנות, גוף ונפש, תרבות והורים וילדים היו מקבלות עיר בלי נושא (56 מתוך 84 שילובים).
+ * המונחים עצמם (הרכיב הרביעי ב-mct_topics) זהים ל-slug שלנו, והשוני הוא במפתח בלבד.
+ */
+const MCL_TOPIC_TO_MCT = array(
+	'news'                 => 'news',
+	'local-consumption'    => 'consumption',
+	'body-and-soul'        => 'body-soul',
+	'culture-and-leisure'  => 'culture',
+	'parents-and-children' => 'parents-children',
+	'relationships'        => 'relationships',
+);
+
+/** slugs של נושאים ← מפתחות של mct_topics(). נושא שאינו במיפוי עובר כמו שהוא (ו-probe ידווח עליו). */
+function mcl_topic_keys( array $slugs ) {
+	$out = array();
+	foreach ( $slugs as $s ) {
+		$out[] = isset( MCL_TOPIC_TO_MCT[ $s ] ) ? MCL_TOPIC_TO_MCT[ $s ] : $s;
+	}
+	return array_values( array_unique( $out ) );
+}
+
+/**
  * @param array $rec  שורה מ-articles.jsonl
  * @return array {action: load|skip, reason, post: array, modified: array, meta: array, yoast: array, city_slugs, topic_slugs, author_key, notes}
  *   post_author לא כאן: מזהה המשתמש ידוע רק בוורדפרס (הטוען מחפש לפי author_key).

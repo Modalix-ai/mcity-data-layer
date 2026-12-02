@@ -226,5 +226,11 @@ if ( $apath && is_readable( $apath ) ) {
 	echo "real articles: load=$loads status=" . json_encode( $status ) . " multi_topic=$multi skips=" . json_encode( $skips ) . " authors=" . json_encode( $authors, JSON_UNESCAPED_UNICODE ) . "\n";
 }
 
+// מיפוי נושאים ← מפתחות mct_topics (probe 02.12)
+check( array( 'consumption', 'body-soul', 'culture', 'parents-children', 'relationships', 'news' ) === mcl_topic_keys( array( 'local-consumption', 'body-and-soul', 'culture-and-leisure', 'parents-and-children', 'relationships', 'news' ) ), 'topic keys: the four differing slugs are translated' );
+check( array( 'x-unknown' ) === mcl_topic_keys( array( 'x-unknown' ) ), 'topic keys: unknown slug passes through unchanged' );
+check( array( 'news' ) === mcl_topic_keys( array( 'news', 'news' ) ), 'topic keys: duplicates removed' );
+check( array_keys( MCL_TOPIC_TO_MCT ) === MCL_EXPECTED_TOPICS, 'topic keys: map covers exactly the six topics of the migration output' );
+
 echo $fail ? "$fail of $n checks FAILED\n" : "OK: $n checks passed\n";
 exit( $fail ? 1 : 0 );

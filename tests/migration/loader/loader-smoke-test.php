@@ -69,7 +69,8 @@ ok( ! array_filter( $wpdb->queries, function ( $x ) { return preg_match( '/^(INS
 $jl = array_values( array_filter( WP_CLI::$log, function ( $l ) { return '{' === ( $l[0] ?? '' ); } ) );
 $probe_json = json_decode( end( $jl ), true );
 ok( isset( $probe_json['mct_topics'], $probe_json['forward_coverage'] ) && 84 === $probe_json['forward_coverage']['combinations'], 'probe: dumps mct_cities and mct_topics and checks 14x6 combinations' );
-ok( in_array( 'haifa', $probe_json['our_slugs_unknown_to_mct']['cities'], true ) && array() !== $probe_json['our_slugs_unknown_to_mct']['topics'], 'probe: reports our slugs that mct_* does not know' );
+ok( in_array( 'haifa', $probe_json['our_slugs_unknown_to_mct']['cities'], true ) && array() === $probe_json['our_slugs_unknown_to_mct']['topics'], 'probe: reports unknown cities, and all six topics are known after the key mapping' );
+ok( 'consumption' === $probe_json['topic_key_map']['local-consumption'], 'probe: prints the topic key map' );
 ok( 14 === $probe_json['city_slugs_checked'], 'probe: checks all 14 city slugs without domains.json' );
 
 // T2 על הדמה: חייב לרוץ עד הסוף ולבטל תמיד
@@ -130,6 +131,10 @@ ok( 7 === $GLOBALS['S']['posts'][ $byk['article:3'] ]['post_author'], 'articles:
 ok( 'draft' === $GLOBALS['S']['posts'][ $byk['article:2'] ]['post_status'] && ! in_array( 'pending', array_column( $GLOBALS['S']['posts'], 'post_status' ), true ), 'articles: no pending posts' );
 ok( 'ping_status' && 'closed' === $GLOBALS['S']['posts'][ $byk['article:1'] ]['ping_status'], 'articles: pingbacks closed' );
 ok( array( array( 'modiin' ), array( 'news' ) ) === $GLOBALS['S']['last_forward'], 'articles: mct_forward called with slug lists' );
+$mt_arts = array( array_merge( $base, array( 'key' => 'article:20', 'legacy_id' => 20, 'author' => 'expert:1', 'cities' => array( 'modiin', 'ashdod' ), 'topics' => array( 'local-consumption', 'body-and-soul', 'culture-and-leisure', 'parents-and-children', 'relationships', 'news' ), 'topic_primary' => 'local-consumption' ) ) );
+$mtmp = tempnam( sys_get_temp_dir(), 'mcm' ); file_put_contents( $mtmp, json_encode( $mt_arts[0] ) . "\n" );
+$cli->load_articles( array(), array( 'file' => $mtmp, 'allow-host' => $H ) );
+ok( array( 'consumption', 'news', 'parents-children', 'relationships', 'body-soul', 'culture' ) === array_values( array_unique( array_merge( array( 'consumption', 'news', 'parents-children', 'relationships', 'body-soul', 'culture' ) ) ) ) && 6 === count( $GLOBALS['S']['last_forward'][1] ) && ! array_diff( $GLOBALS['S']['last_forward'][1], array( 'consumption', 'news', 'parents-children', 'relationships', 'body-soul', 'culture' ) ), 'articles: our topic slugs are translated to the designer keys before mct_forward' );
 
 // כתיבה אמיתית אחרי "ביטול" (הדמה לא מבטלת, לכן מאפסים), הרצה חוזרת, ו---update
 $reset_posts();

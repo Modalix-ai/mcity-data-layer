@@ -503,7 +503,8 @@ class MCity_Articles_Command {
 			$tm['default_category']++;
 			return;
 		}
-		$res = mct_forward( $cities, $topics );
+		$topics = mcl_topic_keys( $topics ); // המפתחות של המעצב (probe 02.12): ארבעה מהם שונים מה-slug שלנו, ו-mct_forward מתעלם בשקט מלא מוכר
+		$res    = mct_forward( $cities, $topics );
 		$this->remember_shape( 'mct_forward_result', $res );
 		$by_tax = mcl_normalize_forward(
 			$res,
@@ -605,15 +606,16 @@ class MCity_Probe_Command {
 			$mt = (array) mct_topics();
 			$out['mct_cities']  = $mc;
 			$out['mct_topics']  = $mt;
+			$out['topic_key_map'] = MCL_TOPIC_TO_MCT;
 			$out['our_slugs_unknown_to_mct'] = array(
 				'cities' => array_values( array_diff( MCL_EXPECTED_CITIES, $mc ) ),
-				'topics' => array_values( array_diff( MCL_EXPECTED_TOPICS, array_keys( $mt ) ) ),
+				'topics' => array_values( array_diff( mcl_topic_keys( MCL_EXPECTED_TOPICS ), array_keys( $mt ) ) ), // אחרי המיפוי ל-MCL_TOPIC_TO_MCT
 			);
 			$missing = array();
 			$total   = 0;
 			foreach ( MCL_EXPECTED_CITIES as $c ) {
 				$base = mct_forward( array( $c ), array() );
-				foreach ( MCL_EXPECTED_TOPICS as $t ) {
+				foreach ( mcl_topic_keys( MCL_EXPECTED_TOPICS ) as $t ) {
 					$total++;
 					if ( mct_forward( array( $c ), array( $t ) ) === $base ) {
 						$missing[] = $c . '|' . $t; // השילוב לא מוסיף שום מונח: אין עבורו קטגוריה בעותק
