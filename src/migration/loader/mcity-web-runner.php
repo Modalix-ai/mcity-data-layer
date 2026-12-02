@@ -13,7 +13,7 @@
  * כללי בטיחות (בקוד, בנוסף לאלה של הטוען):
  *  1. רק מנהל (manage_options) ועם nonce. בקשה בלי אלה נדחית.
  *  2. הקבצים נבחרים מרשימה בתיקייה אחת בלבד (MCITY_IMPORT_DIR). אין נתיב חופשי, אין העלאה דרך הדפדפן.
- *     ברירת מחדל: תיקייה אחות של ספריית האתר (mcity-import), מחוץ לרשת. אם היא בתוך ספריית האתר, יוצג אזהרה, כי הקבצים מכילים מידע אישי.
+ *     ברירת מחדל: תיקייה אחות של ספריית האתר (mcity-import), מחוץ לרשת; אם היא לא קיימת, wp-content/mcity-import. כשהתיקייה בתוך ספריית האתר יוצג אזהרה, כי users.jsonl מכיל מידע אישי (קובץ כתבות הוא תוכן ציבורי).
  *  3. כתיבה אמיתית (commit) חסומה אלא אם הוגדר בקובץ wp-config.php: define( 'MCITY_RUNNER_ALLOW_COMMIT', true );
  *     ואז גם נדרש להקליד את דומיין האתר. בלי זה המסך מריץ רק ניסיון שמתבטל.
  *  4. --allow-host נבדק כמו ב-CLI (מוזן אוטומטית מדומיין האתר הנוכחי, לכן מסך בעותק לא יכתוב באתר אחר גם אם הועתק).
@@ -77,7 +77,12 @@ class MCity_Web_Runner {
 		if ( defined( 'MCITY_IMPORT_DIR' ) ) {
 			return rtrim( MCITY_IMPORT_DIR, '/\\' );
 		}
-		return dirname( rtrim( ABSPATH, '/\\' ) ) . '/mcity-import';
+		$outside = dirname( rtrim( ABSPATH, '/\\' ) ) . '/mcity-import';
+		if ( is_dir( $outside ) ) {
+			return $outside;
+		}
+		// אין תיקייה מחוץ לספריית האתר (למשל כשיש רק מנהל קבצים בתוך וורדפרס): חלופה בתוך wp-content. מתאים לקבצי כתבות (תוכן ציבורי), לא ל-users.jsonl.
+		return rtrim( WP_CONTENT_DIR, '/\\' ) . '/mcity-import';
 	}
 
 	public static function dir_in_webroot() {
