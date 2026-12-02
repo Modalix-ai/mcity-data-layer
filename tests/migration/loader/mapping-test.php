@@ -226,6 +226,13 @@ if ( $apath && is_readable( $apath ) ) {
 	echo "real articles: load=$loads status=" . json_encode( $status ) . " multi_topic=$multi skips=" . json_encode( $skips ) . " authors=" . json_encode( $authors, JSON_UNESCAPED_UNICODE ) . "\n";
 }
 
+// סיווג שינוי slug
+check( 'truncated' === mcl_slug_change_kind( 'abcdef', 'abc' ), 'slug kind: prefix is truncated' );
+check( 'suffixed' === mcl_slug_change_kind( 'abc', 'abc-2' ), 'slug kind: -2 is suffixed' );
+check( 'suffixed' === mcl_slug_change_kind( 'abcdef', 'abc-2' ), 'slug kind: truncated and suffixed' );
+check( 'other' === mcl_slug_change_kind( 'a b', 'ab' ), 'slug kind: anything else is other' );
+check( 'same' === mcl_slug_change_kind( 'abc', 'abc' ), 'slug kind: same' );
+
 // מיפוי נושאים ← מפתחות mct_topics (probe 02.12)
 check( array( 'consumption', 'body-soul', 'culture', 'parents-children', 'relationships', 'news' ) === mcl_topic_keys( array( 'local-consumption', 'body-and-soul', 'culture-and-leisure', 'parents-and-children', 'relationships', 'news' ) ), 'topic keys: the four differing slugs are translated' );
 check( array( 'x-unknown' ) === mcl_topic_keys( array( 'x-unknown' ) ), 'topic keys: unknown slug passes through unchanged' );

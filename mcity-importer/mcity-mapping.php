@@ -447,3 +447,20 @@ function mcl_reverse_matches( $back, array $cities, array $topics ) {
 	};
 	return $norm( $bc ) === $norm( $cities ) && $norm( $bt ) === $norm( $topics );
 }
+
+/**
+ * סוג השינוי ש-WordPress עשה ב-slug: truncated (נחתך, מה שנשמר הוא תחילית של המבוקש), suffixed (נוסף -N בגלל התנגשות, אחרי חיתוך או בלעדיו),
+ * other (כל דבר אחר, למשל ניקוי תווים).
+ */
+function mcl_slug_change_kind( $wanted, $got ) {
+	if ( $got === $wanted ) {
+		return 'same';
+	}
+	if ( preg_match( '/^(.*)-(\d+)$/su', $got, $m ) && ( $m[1] === $wanted || 0 === strpos( $wanted, $m[1] ) ) ) {
+		return 'suffixed';
+	}
+	if ( '' !== $got && 0 === strpos( $wanted, $got ) ) {
+		return 'truncated';
+	}
+	return 'other';
+}

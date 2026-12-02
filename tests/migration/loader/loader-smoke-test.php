@@ -168,6 +168,19 @@ ok( false !== fails( function () use ( $cli, $atmp, $H ) { $cli->load_articles( 
 $wpdb->engine = 'InnoDB';
 ok( false !== fails( function () use ( $cli, $atmp, $H ) { $cli->load_articles( array(), array( 'file' => $atmp, 'allow-host' => $H, 'limit' => 9999 ) ); } ), 'articles: dry-run limit above 5000 refused' );
 
+// שלמות: מה שנשמר מול מה שנשלח, וסיווג שינויי slug
+$long = str_repeat( 'א', 40 );
+$ix = array( array_merge( $base, array( 'key' => 'article:30', 'legacy_id' => 30, 'author' => 'expert:1', 'content' => '<p>MUTATE_ME</p>', 'slug' => $long ) ), array_merge( $base, array( 'key' => 'article:31', 'legacy_id' => 31, 'author' => 'expert:1' ) ) );
+$ixf = tempnam( sys_get_temp_dir(), 'mci' ); file_put_contents( $ixf, implode( "\n", array_map( 'json_encode', $ix ) ) . "\n" );
+$reset_posts();
+$cli->load_articles( array(), array( 'file' => $ixf, 'allow-host' => $H, 'skip-terms' => true ) );
+$r = $last_report();
+ok( 1 === ( $r['stored_differs_from_sent']['post_content'] ?? 0 ) && 1 === count( $r['stored_differs_examples'] ) && 'article:30' === $r['stored_differs_examples'][0]['key'], 'articles: content changed by a filter is reported with an example' );
+ok( 1 === ( $r['slug_changes']['truncated'] ?? 0 ), 'articles: a truncated slug is classified' );
+$reset_posts();
+$cli->load_articles( array(), array( 'file' => $atmp, 'allow-host' => $H, 'staff-map' => 'staff:mcity=kobi', 'skip-terms' => true ) );
+ok( array() === $last_report()['stored_differs_from_sent'], 'articles: clean articles report no integrity differences' );
+
 // תקציב זמן והמשכיות (למריץ הרשת): עוצר בלי לאבד רשומה, ומחזיר מאיפה להמשיך
 $reset_posts();
 $cli->load_articles( array(), array( 'file' => $atmp, 'allow-host' => $H, 'staff-map' => 'staff:mcity=kobi', 'max-seconds' => 0.000001, 'skip-terms' => true ) );

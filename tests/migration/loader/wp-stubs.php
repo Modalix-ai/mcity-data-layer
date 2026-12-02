@@ -122,7 +122,8 @@ function wp_insert_post( $a, $err = false ) {
 	if ( isset( $a['ID'] ) ) { $id = $a['ID']; } else { $id = $S['next_post']++; $S['posts'][ $id ] = array( 'ID' => $id ); $S['pmeta'][ $id ] = array(); }
 	if ( ! $S['kses'] && false ) { }
 	if ( $S['kses'] && isset( $a['post_content'] ) ) { $a['post_content'] = preg_replace( '#<iframe.*?</iframe>#s', '', $a['post_content'] ); $a['post_content'] = str_replace( ' style="text-align: justify;"', '', $a['post_content'] ); }
-	if ( isset( $a['post_name'] ) ) { $a['post_name'] = rawurlencode( $a['post_name'] ); }
+	if ( isset( $a['post_content'] ) ) { $a['post_content'] = str_replace( 'MUTATE_ME', 'mutated', $a['post_content'] ); } // מדמה מסנן של תוסף ששינה את הגוף
+	if ( isset( $a['post_name'] ) ) { $a['post_name'] = rawurlencode( mb_substr( $a['post_name'], 0, 33 ) ); } // מדמה את חיתוך 200 הבתים
 	$a['post_modified'] = '2026-12-01 12:00:00'; // וורדפרס מתעלם מ-post_modified שנשלח
 	$S['posts'][ $id ] = array_merge( $S['posts'][ $id ], $a );
 	return $id;

@@ -297,6 +297,7 @@ class MCity_Articles_Command {
 	private $post_by_key = array();
 	private $staff       = array(); // staff:key ← מזהה משתמש
 	private $examples    = array();
+	private $integrity_examples = array();
 
 	/** טוען כתבות. ההגדרות של הפקודה (OPTIONS) ב-MCity_Command::load_articles. */
 	public function run( $args, $assoc ) {
@@ -361,6 +362,8 @@ class MCity_Articles_Command {
 		$notes = array();
 		$errors = array();
 		$slug_changed = 0;
+		$slug_kinds   = array();
+		$integ        = array();
 		$in_batch = 0;
 		$done     = 0;
 		$last_line = $offset;
@@ -406,6 +409,10 @@ class MCity_Articles_Command {
 				$st[ $res['status'] ]++;
 				if ( $res['slug_changed'] ) {
 					$slug_changed++;
+					$slug_kinds[ $res['slug_kind'] ] = ( isset( $slug_kinds[ $res['slug_kind'] ] ) ? $slug_kinds[ $res['slug_kind'] ] : 0 ) + 1;
+				}
+				foreach ( $res['integrity'] as $f ) {
+					$integ[ $f ] = ( isset( $integ[ $f ] ) ? $integ[ $f ] : 0 ) + 1;
 				}
 				$this->post_by_key[ $key ] = $res['id'];
 			} catch ( \Throwable $e ) {
@@ -431,7 +438,7 @@ class MCity_Articles_Command {
 			'next_offset' => max( $offset, $last_line ),
 			'finished' => ! $time_stop && ( ! $limit || $st['seen'] < $limit ),
 			'args' => array( 'offset' => $offset, 'limit' => $limit, 'since' => $since, 'update' => $update, 'skip_terms' => $skip_terms, 'batch' => $batch ),
-			'stats' => $st, 'terms' => $tm, 'slug_changed_by_wordpress' => $slug_changed,
+			'stats' => $st, 'terms' => $tm, 'slug_changed_by_wordpress' => $slug_changed, 'slug_changes' => $slug_kinds, 'stored_differs_from_sent' => $integ, 'stored_differs_examples' => $this->integrity_examples,
 			'skipped' => $skips, 'author_missing_examples' => $this->examples, 'notes' => $notes,
 			'shape_examples' => isset( $GLOBALS['mcl_shape_examples'] ) ? $GLOBALS['mcl_shape_examples'] : array(),
 			'errors' => array_slice( $errors, 0, 50 ), 'mail_attempts_blocked' => (int) $GLOBALS['mcl_mail_attempts'],
@@ -482,17 +489,38 @@ class MCity_Articles_Command {
 		}
 
 		$slug_changed = false;
+		$slug_kind    = '';
 		if ( isset( $plan['post']['post_name'] ) ) {
-			$slug_changed = rawurldecode( (string) get_post_field( 'post_name', $id ) ) !== $plan['post']['post_name'];
+			$got          = rawurldecode( (string) get_post_field( 'post_name', $id ) );
+			$slug_changed = $got !== $plan['post']['post_name'];
 			if ( $slug_changed ) {
-				$this->remember_shape( 'slug_example', array( 'wanted' => $plan['post']['post_name'], 'got' => rawurldecode( (string) get_post_field( 'post_name', $id ) ) ) );
+				$slug_kind = mcl_slug_change_kind( $plan['post']['post_name'], $got );
+				$this->remember_shape( 'slug_example_' . $slug_kind, array( 'wanted' => $plan['post']['post_name'], 'got' => $got ) );
+			}
+		}
+
+		// מה שנשמר בפועל מול מה שנשלח: וורדפרס ותוספים (מסננים, balanceTags) עלולים לשנות גוף, כותרת או תקציר בלי שגיאה
+		$integrity = array();
+		foreach ( array( 'post_content', 'post_title', 'post_excerpt' ) as $f ) {
+			if ( isset( $plan['post'][ $f ] ) && (string) get_post_field( $f, $id, 'raw' ) !== (string) $plan['post'][ $f ] ) {
+				$integrity[] = $f;
+				if ( count( $this->integrity_examples ) < 5 ) {
+					$a = (string) $plan['post'][ $f ];
+					$b = (string) get_post_field( $f, $id, 'raw' );
+					$n = 0;
+					$max = min( strlen( $a ), strlen( $b ) );
+					while ( $n < $max && $a[ $n ] === $b[ $n ] ) {
+						$n++;
+					}
+					$this->integrity_examples[] = array( 'key' => $plan['meta']['_mc_legacy_key'], 'field' => $f, 'sent_bytes' => strlen( $a ), 'stored_bytes' => strlen( $b ), 'first_diff_at_byte' => $n, 'sent' => mb_strcut( $a, max( 0, $n - 20 ), 60 ), 'stored' => mb_strcut( $b, max( 0, $n - 20 ), 60 ) );
+				}
 			}
 		}
 
 		if ( ! $skip_terms ) {
 			$this->apply_terms( $id, $plan, $tm );
 		}
-		return array( 'status' => $existing ? 'updated' : 'created', 'id' => (int) $id, 'slug_changed' => $slug_changed );
+		return array( 'status' => $existing ? 'updated' : 'created', 'id' => (int) $id, 'slug_changed' => $slug_changed, 'slug_kind' => $slug_kind, 'integrity' => $integrity );
 	}
 
 	/** קטגוריות דרך mct_forward בלבד. צורה לא מוכרת = לא כותבים כלום ומדווחים (החלטה 58). */
