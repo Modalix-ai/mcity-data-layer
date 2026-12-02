@@ -82,6 +82,7 @@ function get_term_by( $f, $slug, $tax ) { return in_array( $slug, array( 'modiin
 function get_users( $a ) { foreach ( $GLOBALS['S']['meta'] as $id => $m ) { if ( ( $m[ $a['meta_key'] ] ?? null ) === $a['meta_value'] ) { return array( $id ); } } return array(); }
 function wp_insert_user( $d ) {
 	$S = &$GLOBALS['S'];
+	$d = wp_unslash( $d ); // כמו וורדפרס: מצפה לנתונים עם לוכסנים
 	if ( isset( $d['ID'] ) ) { $id = $d['ID']; $S['users'][ $id ] = array_merge( $S['users'][ $id ], $d ); return $id; }
 	if ( empty( $d['user_login'] ) ) { return new WP_Error( 'x', 'empty login' ); }
 	foreach ( $S['users'] as $u ) { if ( $u['user_login'] === $d['user_login'] ) { return new WP_Error( 'x', 'login exists' ); } }
@@ -137,6 +138,8 @@ function get_current_user_id() { return 0; }
 function get_term( $id ) { $m = array( 10 => 'category', 20 => 'cat-2' ); return isset( $m[ $id ] ) ? (object) array( 'term_id' => $id, 'taxonomy' => $m[ $id ] ) : null; }
 function get_user_by( $f, $v ) { return ( 'login' === $f && 'kobi' === $v ) || ( 'id' === $f && 7 === (int) $v ) ? (object) array( 'ID' => 7 ) : false; }
 function mct_forward( $cities, $topics ) { $GLOBALS['S']['last_forward'] = array( $cities, $topics ); return array( 'category' => array( 10 ), 'cat-2' => array( 20 ) ); }
+function mct_cities() { return array( 'modiin', 'ashdod' ); }
+function mct_topics() { return array( 'news' => array( 'חדשות', '', 'category', 'news' ) ); }
 function mct_reverse( $id ) { return array( 'cities' => $GLOBALS['S']['last_forward'][0], 'topics' => $GLOBALS['S']['last_forward'][1] ); }
 function wp_roles() { return (object) array( 'roles' => array( 'author' => array(), 'contributor' => array(), 'editor' => array() ) ); }
 function wp_count_terms( $a ) { return 5; }

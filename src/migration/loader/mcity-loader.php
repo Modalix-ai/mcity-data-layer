@@ -7,6 +7,8 @@
  *   wp --require=/path/to/loader/mcity-loader.php mcity t2 --allow-host=mcityportal.ussl.co.il
  *   wp --require=/path/to/loader/mcity-loader.php mcity load-articles --file=articles.jsonl --allow-host=mcityportal.ussl.co.il --staff-map="staff:mcity=<login>"
  *
+ * בשרת בלי SSH ובלי WP-CLI (SPD): mcity-web-runner.php מוסיף מסך בניהול שמריץ את אותו קוד. ראו README.
+ *
  * עקרונות בטיחות (מחייבים):
  *  - ברירת מחדל: הרצת ניסיון. הכול נכתב בתוך טרנזקציה של InnoDB ומתבטל בסוף (ROLLBACK). כתיבה אמיתית רק עם --commit.
  *  - --allow-host חובה, ומשווה לדומיין של האתר. כך אי אפשר להריץ בטעות על האתר של המעצב או על פרודקשן.
@@ -15,13 +17,17 @@
  *  - אידמפוטנטי: משתמש קיים מזוהה לפי usermeta _mc_legacy_key ומתעדכן, לא נוצר שוב.
  */
 
-if ( ! defined( 'WP_CLI' ) || ! WP_CLI ) {
+// WP-CLI, או מריץ הרשת (mcity-web-runner.php) כשאין WP-CLI בשרת: הוא מגדיר MCITY_WEB_RUNNER ודמה קטנה של WP_CLI.
+if ( ( ! defined( 'WP_CLI' ) || ! WP_CLI ) && ! defined( 'MCITY_WEB_RUNNER' ) ) {
 	return;
 }
 
 require_once __DIR__ . '/mcity-mapping.php';
 
 class MCity_Loader_Common {
+
+	/** מספר השורה (בקובץ ה-JSONL) של הרשומה האחרונה ש-iter_jsonl החזיר. משמש לחישוב next_offset נכון גם עם --since. */
+	public static $cur_line = 0;
 
 	/** מסרב לרוץ אם הדומיין של האתר שונה מ---allow-host. */
 	public static function guard_host( $assoc ) {
@@ -118,6 +124,7 @@ class MCity_Loader_Common {
 			if ( '' !== $since && ( ! isset( $rec['post_modified_gmt'] ) || strcmp( (string) $rec['post_modified_gmt'], $since ) < 0 ) ) {
 				continue;
 			}
+			self::$cur_line = $line_no;
 			yield $rec;
 			$yielded++;
 			if ( $limit && $yielded >= $limit ) {
@@ -138,15 +145,19 @@ class MCity_Loader_Common {
 		return $map;
 	}
 
-	public static function read_jsonl( $path, $limit = 0 ) {
+	public static function read_jsonl( $path, $limit = 0, $offset = 0 ) {
 		if ( ! is_readable( $path ) ) {
 			WP_CLI::error( 'הקובץ לא נקרא: ' . $path );
 		}
 		$rows = array();
 		$fh   = fopen( $path, 'r' );
+		$n    = 0;
 		while ( false !== ( $line = fgets( $fh ) ) ) {
 			$line = trim( $line );
 			if ( '' === $line ) {
+				continue;
+			}
+			if ( ++$n <= $offset ) {
 				continue;
 			}
 			$rows[] = json_decode( $line, true );
@@ -175,9 +186,14 @@ class MCity_Loader_Command {
 				WP_CLI::error( 'אי אפשר להריץ ניסיון בטוח, טבלאות שאינן InnoDB: ' . implode( ', ', $bad ) );
 			}
 		}
-		$rows = MCity_Loader_Common::read_jsonl( $assoc['file'], isset( $assoc['limit'] ) ? (int) $assoc['limit'] : 0 );
+		$offset  = isset( $assoc['offset'] ) ? max( 0, (int) $assoc['offset'] ) : 0;
+		$rows    = MCity_Loader_Common::read_jsonl( $assoc['file'], isset( $assoc['limit'] ) ? (int) $assoc['limit'] : 0, $offset );
+		$total_in_chunk = count( $rows );
+		$deadline = ! empty( $assoc['max-seconds'] ) ? microtime( true ) + (float) $assoc['max-seconds'] : 0;
+		$processed = 0;
+		$time_stop = false;
 
-		$st = array( 'seen' => count( $rows ), 'created' => 0, 'updated' => 0, 'errors' => 0 );
+		$st = array( 'seen' => $total_in_chunk, 'created' => 0, 'updated' => 0, 'errors' => 0 );
 		$notes = array();
 		$skips = array();
 		$city_missing = array();
@@ -186,6 +202,11 @@ class MCity_Loader_Command {
 		wp_defer_term_counting( true );
 		MCity_Loader_Common::begin();
 		foreach ( $rows as $rec ) {
+			if ( $deadline && microtime( true ) > $deadline ) {
+				$time_stop = true;
+				break;
+			}
+			$processed++;
 			$plan = mcl_plan_user( $rec );
 			if ( 'skip' === $plan['action'] ) {
 				$skips[ $plan['reason'] ] = ( isset( $skips[ $plan['reason'] ] ) ? $skips[ $plan['reason'] ] : 0 ) + 1;
@@ -205,7 +226,9 @@ class MCity_Loader_Command {
 		wp_defer_term_counting( false );
 		MCity_Loader_Common::end( $commit );
 
-		$report = array( 'mode' => $commit ? 'COMMIT' : 'DRY-RUN (rolled back)', 'stats' => $st, 'skipped' => $skips, 'notes' => $notes, 'city_slugs_missing' => $city_missing, 'errors' => array_slice( $errors, 0, 50 ), 'mail_attempts_blocked' => (int) $GLOBALS['mcl_mail_attempts'] );
+		$limit_n  = isset( $assoc['limit'] ) ? (int) $assoc['limit'] : 0;
+		$finished = ! $time_stop && ( ! $limit_n || $total_in_chunk < $limit_n );
+		$report = array( 'mode' => $commit ? 'COMMIT' : 'DRY-RUN (rolled back)', 'next_offset' => $offset + $processed, 'finished' => $finished, 'stats' => $st, 'skipped' => $skips, 'notes' => $notes, 'city_slugs_missing' => $city_missing, 'errors' => array_slice( $errors, 0, 50 ), 'mail_attempts_blocked' => (int) $GLOBALS['mcl_mail_attempts'] );
 		WP_CLI::log( wp_json_encode( $report, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT ) );
 		if ( ! empty( $assoc['report'] ) ) {
 			file_put_contents( $assoc['report'], wp_json_encode( $report, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT ) );
@@ -225,11 +248,11 @@ class MCity_Loader_Command {
 
 		if ( $existing ) {
 			$user['ID'] = $existing; // עדכון: בלי user_pass, הסיסמה לא משתנה
-			$id         = wp_insert_user( $user );
+			$id         = wp_insert_user( wp_slash( $user ) ); // wp_insert_user מצפה לנתונים עם לוכסנים (T2-16 הוכיח שבלי זה תיאור עם \" נהרס)
 			$status     = 'updated';
 		} else {
 			$user['user_pass'] = wp_generate_password( 24, true, true );
-			$id                = wp_insert_user( $user );
+			$id                = wp_insert_user( wp_slash( $user ) );
 			$status            = 'created';
 		}
 		if ( is_wp_error( $id ) ) {
@@ -288,6 +311,8 @@ class MCity_Articles_Command {
 		$offset     = isset( $assoc['offset'] ) ? max( 0, (int) $assoc['offset'] ) : 0;
 		$limit      = isset( $assoc['limit'] ) ? max( 0, (int) $assoc['limit'] ) : 0;
 		$since      = isset( $assoc['since'] ) ? (string) $assoc['since'] : '';
+		$deadline   = ! empty( $assoc['max-seconds'] ) ? microtime( true ) + (float) $assoc['max-seconds'] : 0;
+		$time_stop  = false;
 		if ( '' !== $since && ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $since ) ) {
 			WP_CLI::error( '--since חייב להיות YYYY-MM-DD.' );
 		}
@@ -338,10 +363,16 @@ class MCity_Articles_Command {
 		$slug_changed = 0;
 		$in_batch = 0;
 		$done     = 0;
+		$last_line = $offset;
 
 		MCity_Loader_Common::begin();
 		foreach ( MCity_Loader_Common::iter_jsonl( $assoc['file'], $offset, $limit, $since ) as $rec ) {
+			if ( $deadline && microtime( true ) > $deadline ) {
+				$time_stop = true;
+				break; // ממשיכים מ-next_offset בריצה הבאה (הרשומה שנקראה לא נספרה)
+			}
 			$st['seen']++;
+			$last_line = MCity_Loader_Common::$cur_line;
 			try {
 				$plan = mcl_plan_article( $rec );
 				if ( 'skip' === $plan['action'] ) {
@@ -397,6 +428,8 @@ class MCity_Articles_Command {
 
 		$report = array(
 			'mode' => $commit ? 'COMMIT' : 'DRY-RUN (rolled back)',
+			'next_offset' => max( $offset, $last_line ),
+			'finished' => ! $time_stop && ( ! $limit || $st['seen'] < $limit ),
 			'args' => array( 'offset' => $offset, 'limit' => $limit, 'since' => $since, 'update' => $update, 'skip_terms' => $skip_terms, 'batch' => $batch ),
 			'stats' => $st, 'terms' => $tm, 'slug_changed_by_wordpress' => $slug_changed,
 			'skipped' => $skips, 'author_missing_examples' => $this->examples, 'notes' => $notes,
@@ -557,15 +590,7 @@ class MCity_Probe_Command {
 		foreach ( array( 'category', 'section', 'cat-2', 'author_category', 'video_place' ) as $tx ) {
 			$out['taxonomies'][ $tx ] = taxonomy_exists( $tx ) ? (int) wp_count_terms( array( 'taxonomy' => $tx, 'hide_empty' => false ) ) : 'missing';
 		}
-		$domains = json_decode( (string) @file_get_contents( dirname( __DIR__ ) . '/mappings/domains.json' ), true );
-		$slugs   = array();
-		if ( is_array( $domains ) ) {
-			foreach ( $domains as $k => $d ) {
-				if ( is_array( $d ) && ! empty( $d['slug'] ) && isset( $d['kind'] ) && 'city' === $d['kind'] ) {
-					$slugs[ $d['slug'] ] = true;
-				}
-			}
-		}
+		$slugs = array_fill_keys( MCL_EXPECTED_CITIES, true ); // בלי קובץ domains.json: התוסף לא נושא אותו
 		$out['city_slugs_missing_as_category_terms'] = array();
 		foreach ( array_keys( $slugs ) as $s ) {
 			if ( ! MCity_Loader_Common::city_term_id( $s ) ) {
@@ -573,6 +598,30 @@ class MCity_Probe_Command {
 			}
 		}
 		$out['city_slugs_checked'] = count( $slugs );
+
+		// mct_forward מתעלם בשקט מעיר או נושא שאינם ב-mct_cities() / mct_topics(). בודקים שכל מה שבפלט ההגירה מוכר, ושכל שילוב עיר+נושא באמת כותב מונח.
+		if ( function_exists( 'mct_cities' ) && function_exists( 'mct_topics' ) && function_exists( 'mct_forward' ) ) {
+			$mc = (array) mct_cities();
+			$mt = (array) mct_topics();
+			$out['mct_cities']  = $mc;
+			$out['mct_topics']  = $mt;
+			$out['our_slugs_unknown_to_mct'] = array(
+				'cities' => array_values( array_diff( MCL_EXPECTED_CITIES, $mc ) ),
+				'topics' => array_values( array_diff( MCL_EXPECTED_TOPICS, array_keys( $mt ) ) ),
+			);
+			$missing = array();
+			$total   = 0;
+			foreach ( MCL_EXPECTED_CITIES as $c ) {
+				$base = mct_forward( array( $c ), array() );
+				foreach ( MCL_EXPECTED_TOPICS as $t ) {
+					$total++;
+					if ( mct_forward( array( $c ), array( $t ) ) === $base ) {
+						$missing[] = $c . '|' . $t; // השילוב לא מוסיף שום מונח: אין עבורו קטגוריה בעותק
+					}
+				}
+			}
+			$out['forward_coverage'] = array( 'combinations' => $total, 'adds_no_term' => $missing );
+		}
 
 		$out['roles']          = array_keys( wp_roles()->roles );
 		$out['users_by_role']  = count_users()['avail_roles'];

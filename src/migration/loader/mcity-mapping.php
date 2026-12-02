@@ -184,6 +184,13 @@ function mcl_is_string_id_array( $stored ) {
 const MCL_ALLOWED_STATUS = array( 'publish', 'draft' );
 
 /**
+ * הערים והנושאים שמופיעים בפלט ההגירה (out_v9, 32,152 כתבות לכתיבה). `mcity probe` בודק שכולם מוכרים ל-mct_cities() ול-mct_topics()
+ * של המעצב, כי mct_forward מתעלם בשקט מעיר או נושא שאינם ברשימה שלו (הכתבה מקבלת אז פחות קטגוריות, בלי שגיאה).
+ */
+const MCL_EXPECTED_CITIES = array( 'ashdod', 'beer-sheva', 'drom-hasharon', 'haifa', 'holon', 'jerusalem', 'modiin', 'north', 'petah-tikva', 'ramat-gan', 'rehovot', 'rishon', 'sharon', 'tel-aviv' );
+const MCL_EXPECTED_TOPICS = array( 'news', 'local-consumption', 'body-and-soul', 'culture-and-leisure', 'parents-and-children', 'relationships' );
+
+/**
  * @param array $rec  שורה מ-articles.jsonl
  * @return array {action: load|skip, reason, post: array, modified: array, meta: array, yoast: array, city_slugs, topic_slugs, author_key, notes}
  *   post_author לא כאן: מזהה המשתמש ידוע רק בוורדפרס (הטוען מחפש לפי author_key).

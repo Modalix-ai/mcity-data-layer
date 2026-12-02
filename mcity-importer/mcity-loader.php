@@ -248,11 +248,11 @@ class MCity_Loader_Command {
 
 		if ( $existing ) {
 			$user['ID'] = $existing; // עדכון: בלי user_pass, הסיסמה לא משתנה
-			$id         = wp_insert_user( $user );
+			$id         = wp_insert_user( wp_slash( $user ) ); // wp_insert_user מצפה לנתונים עם לוכסנים (T2-16 הוכיח שבלי זה תיאור עם \" נהרס)
 			$status     = 'updated';
 		} else {
 			$user['user_pass'] = wp_generate_password( 24, true, true );
-			$id                = wp_insert_user( $user );
+			$id                = wp_insert_user( wp_slash( $user ) );
 			$status            = 'created';
 		}
 		if ( is_wp_error( $id ) ) {
@@ -590,15 +590,7 @@ class MCity_Probe_Command {
 		foreach ( array( 'category', 'section', 'cat-2', 'author_category', 'video_place' ) as $tx ) {
 			$out['taxonomies'][ $tx ] = taxonomy_exists( $tx ) ? (int) wp_count_terms( array( 'taxonomy' => $tx, 'hide_empty' => false ) ) : 'missing';
 		}
-		$domains = json_decode( (string) @file_get_contents( dirname( __DIR__ ) . '/mappings/domains.json' ), true );
-		$slugs   = array();
-		if ( is_array( $domains ) ) {
-			foreach ( $domains as $k => $d ) {
-				if ( is_array( $d ) && ! empty( $d['slug'] ) && isset( $d['kind'] ) && 'city' === $d['kind'] ) {
-					$slugs[ $d['slug'] ] = true;
-				}
-			}
-		}
+		$slugs = array_fill_keys( MCL_EXPECTED_CITIES, true ); // בלי קובץ domains.json: התוסף לא נושא אותו
 		$out['city_slugs_missing_as_category_terms'] = array();
 		foreach ( array_keys( $slugs ) as $s ) {
 			if ( ! MCity_Loader_Common::city_term_id( $s ) ) {
@@ -606,6 +598,30 @@ class MCity_Probe_Command {
 			}
 		}
 		$out['city_slugs_checked'] = count( $slugs );
+
+		// mct_forward מתעלם בשקט מעיר או נושא שאינם ב-mct_cities() / mct_topics(). בודקים שכל מה שבפלט ההגירה מוכר, ושכל שילוב עיר+נושא באמת כותב מונח.
+		if ( function_exists( 'mct_cities' ) && function_exists( 'mct_topics' ) && function_exists( 'mct_forward' ) ) {
+			$mc = (array) mct_cities();
+			$mt = (array) mct_topics();
+			$out['mct_cities']  = $mc;
+			$out['mct_topics']  = $mt;
+			$out['our_slugs_unknown_to_mct'] = array(
+				'cities' => array_values( array_diff( MCL_EXPECTED_CITIES, $mc ) ),
+				'topics' => array_values( array_diff( MCL_EXPECTED_TOPICS, array_keys( $mt ) ) ),
+			);
+			$missing = array();
+			$total   = 0;
+			foreach ( MCL_EXPECTED_CITIES as $c ) {
+				$base = mct_forward( array( $c ), array() );
+				foreach ( MCL_EXPECTED_TOPICS as $t ) {
+					$total++;
+					if ( mct_forward( array( $c ), array( $t ) ) === $base ) {
+						$missing[] = $c . '|' . $t; // השילוב לא מוסיף שום מונח: אין עבורו קטגוריה בעותק
+					}
+				}
+			}
+			$out['forward_coverage'] = array( 'combinations' => $total, 'adds_no_term' => $missing );
+		}
 
 		$out['roles']          = array_keys( wp_roles()->roles );
 		$out['users_by_role']  = count_users()['avail_roles'];

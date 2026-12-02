@@ -1,7 +1,7 @@
 <?php
 /**
  * מיפוי טהור: רשומת JSONL ← מה שנכתב לוורדפרס. אין כאן קריאה או כתיבה לוורדפרס, ולכן אפשר לבדוק אותו עם php בלבד
- * (tests/mapping-test.php). הכתיבה בפועל נמצאת ב-mcity-loader.php.
+ * (tests/migration/loader/mapping-test.php). הכתיבה בפועל נמצאת ב-mcity-loader.php.
  *
  * טיוטה, לא רצה באתר. כללים לפי docs/10 סעיף 4 והחלטות 90, 94, 97.
  */
@@ -182,6 +182,13 @@ function mcl_is_string_id_array( $stored ) {
 
 /** סטטוסים שמותר לכתוב. pending אסור: כל מעבר ל-pending שולח מייל למנהל האתר ומנפח את המונה (החלטה 92). */
 const MCL_ALLOWED_STATUS = array( 'publish', 'draft' );
+
+/**
+ * הערים והנושאים שמופיעים בפלט ההגירה (out_v9, 32,152 כתבות לכתיבה). `mcity probe` בודק שכולם מוכרים ל-mct_cities() ול-mct_topics()
+ * של המעצב, כי mct_forward מתעלם בשקט מעיר או נושא שאינם ברשימה שלו (הכתבה מקבלת אז פחות קטגוריות, בלי שגיאה).
+ */
+const MCL_EXPECTED_CITIES = array( 'ashdod', 'beer-sheva', 'drom-hasharon', 'haifa', 'holon', 'jerusalem', 'modiin', 'north', 'petah-tikva', 'ramat-gan', 'rehovot', 'rishon', 'sharon', 'tel-aviv' );
+const MCL_EXPECTED_TOPICS = array( 'news', 'local-consumption', 'body-and-soul', 'culture-and-leisure', 'parents-and-children', 'relationships' );
 
 /**
  * @param array $rec  שורה מ-articles.jsonl

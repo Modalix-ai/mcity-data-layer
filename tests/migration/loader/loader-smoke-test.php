@@ -17,7 +17,7 @@ function fails( $fn ) { try { $fn(); return false; } catch ( WP_CLI_Fail $e ) { 
 // קובץ קלט קטן: מומחה, כותב, מעגל, hold
 $tmp = tempnam( sys_get_temp_dir(), 'mcl' );
 $recs = array(
-	array( 'key' => 'expert:1', 'kind' => 'expert', 'legacy_id' => 1, 'login' => 'mc_expert_1', 'role' => 'author', 'display_name' => 'א', 'email' => 'a@x.com', 'email_status' => 'unique', 'phone' => '0501234567', 'mc_active' => '1', 'cities' => array( 'modiin', 'nowhere' ), 'hold' => array(), 'flags' => array() ),
+	array( 'key' => 'expert:1', 'kind' => 'expert', 'legacy_id' => 1, 'bio' => 'say "hi" a\\b', 'login' => 'mc_expert_1', 'role' => 'author', 'display_name' => 'א', 'email' => 'a@x.com', 'email_status' => 'unique', 'phone' => '0501234567', 'mc_active' => '1', 'cities' => array( 'modiin', 'nowhere' ), 'hold' => array(), 'flags' => array() ),
 	array( 'key' => 'writer:1', 'kind' => 'contributor', 'legacy_id' => 1, 'login' => 'mc_writer_1', 'role' => 'contributor', 'display_name' => 'ב', 'email' => '', 'hold' => array() ),
 	array( 'key' => 'expert:2', 'kind' => 'circle', 'login' => 'mc_expert_2', 'role' => 'author', 'display_name' => 'מעגל', 'hold' => array() ),
 	array( 'key' => 'expert:3', 'kind' => 'expert', 'login' => 'mc_expert_3', 'role' => 'author', 'display_name' => 'ג', 'hold' => array( 'not_an_expert' ) ),
@@ -35,6 +35,8 @@ $q = $wpdb->queries;
 ok( in_array( 'START TRANSACTION', $q, true ) && in_array( 'ROLLBACK', $q, true ) && ! in_array( 'COMMIT', $q, true ), 'dry-run rolls back' );
 $report = json_decode( implode( "\n", array_filter( WP_CLI::$log, function ( $l ) { return '{' === ( $l[0] ?? '' ); } ) ), true );
 ok( 2 === $report['stats']['created'] && 0 === $report['stats']['errors'], 'created 2 (expert + contributor)' );
+$desc_ok = false; foreach ( $GLOBALS['S']['users'] as $u ) { if ( isset( $u['description'] ) && false !== strpos( $u['description'], 'say "hi" a\\b' ) ) { $desc_ok = true; } }
+ok( $desc_ok, 'users: description with quotes and backslash survives wp_insert_user (wp_slash)' );
 ok( 1 === ( $report['skipped']['circle_pending_X20'] ?? 0 ) && 1 === ( $report['skipped']['hold:not_an_expert'] ?? 0 ), 'skips counted' );
 ok( array( 'nowhere' => true ) === $report['city_slugs_missing'], 'missing city slug reported' );
 ok( true === ( $GLOBALS['S']['flushed'] ?? false ), 'cache flushed after end' );
@@ -64,6 +66,11 @@ $wpdb->engine = 'InnoDB';
 $wpdb->queries = array();
 $cli->probe( array(), array( 'allow-host' => 'mcityportal.ussl.co.il' ) );
 ok( ! array_filter( $wpdb->queries, function ( $x ) { return preg_match( '/^(INSERT|UPDATE|DELETE|START|COMMIT|ROLLBACK)/i', $x ); } ), 'probe issues no write or transaction queries' );
+$jl = array_values( array_filter( WP_CLI::$log, function ( $l ) { return '{' === ( $l[0] ?? '' ); } ) );
+$probe_json = json_decode( end( $jl ), true );
+ok( isset( $probe_json['mct_topics'], $probe_json['forward_coverage'] ) && 84 === $probe_json['forward_coverage']['combinations'], 'probe: dumps mct_cities and mct_topics and checks 14x6 combinations' );
+ok( in_array( 'haifa', $probe_json['our_slugs_unknown_to_mct']['cities'], true ) && array() !== $probe_json['our_slugs_unknown_to_mct']['topics'], 'probe: reports our slugs that mct_* does not know' );
+ok( 14 === $probe_json['city_slugs_checked'], 'probe: checks all 14 city slugs without domains.json' );
 
 // T2 על הדמה: חייב לרוץ עד הסוף ולבטל תמיד
 $wpdb->queries = array();

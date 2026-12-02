@@ -306,6 +306,7 @@ class MCity_Web_Runner {
 					var j = await call(off); var sec = ((Date.now()-t0)/1000).toFixed(1);
 					if (!j.ok) { say('שגיאה: '+j.error+(j.log?'\n'+j.log:'')); break; }
 					if (!j.report) { say(j.log); break; }
+					if (!j.report.stats) { say('הסתיים ב-'+sec+' שניות\n'+JSON.stringify(j.report,null,1)); break; }
 					addStats(j.report.stats||{}); say('קבוצה '+n+': '+sec+' שניות, '+JSON.stringify(j.report.stats)+' נקרא עד שורה '+j.next_offset+(j.report.errors&&j.report.errors.length?'\nשגיאות: '+j.report.errors.slice(0,5).join(' | '):''));
 					if (mode!=='commit' || j.finished || stop || j.next_offset===null || j.next_offset<=off) { say('\nדוח אחרון:\n'+JSON.stringify(j.report,null,1)); say('\nסך הכול: '+JSON.stringify(tot)+(j.finished?' (הסתיים)':' (נעצר, ממשיכים משורה '+j.next_offset+')')); $('mc-offset').value = j.next_offset; break; }
 					off = j.next_offset; $('mc-offset').value = off;
