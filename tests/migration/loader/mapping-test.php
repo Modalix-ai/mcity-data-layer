@@ -226,18 +226,21 @@ if ( $apath && is_readable( $apath ) ) {
 	echo "real articles: load=$loads status=" . json_encode( $status ) . " multi_topic=$multi skips=" . json_encode( $skips ) . " authors=" . json_encode( $authors, JSON_UNESCAPED_UNICODE ) . "\n";
 }
 
-// סיווג שינוי slug
-check( 'truncated' === mcl_slug_change_kind( 'abcdef', 'abc' ), 'slug kind: prefix is truncated' );
-check( 'suffixed' === mcl_slug_change_kind( 'abc', 'abc-2' ), 'slug kind: -2 is suffixed' );
-check( 'suffixed' === mcl_slug_change_kind( 'abcdef', 'abc-2' ), 'slug kind: truncated and suffixed' );
-check( 'other' === mcl_slug_change_kind( 'a b', 'ab' ), 'slug kind: anything else is other' );
-check( 'same' === mcl_slug_change_kind( 'abc', 'abc' ), 'slug kind: same' );
-
 // מיפוי נושאים ← מפתחות mct_topics (probe 02.12)
 check( array( 'consumption', 'body-soul', 'culture', 'parents-children', 'relationships', 'news' ) === mcl_topic_keys( array( 'local-consumption', 'body-and-soul', 'culture-and-leisure', 'parents-and-children', 'relationships', 'news' ) ), 'topic keys: the four differing slugs are translated' );
 check( array( 'x-unknown' ) === mcl_topic_keys( array( 'x-unknown' ) ), 'topic keys: unknown slug passes through unchanged' );
 check( array( 'news' ) === mcl_topic_keys( array( 'news', 'news' ) ), 'topic keys: duplicates removed' );
 check( array_keys( MCL_TOPIC_TO_MCT ) === MCL_EXPECTED_TOPICS, 'topic keys: map covers exactly the six topics of the migration output' );
 
+// nicename עברי: וורדפרס מוחק אותו ל"ריק" ו-wp_insert_user נכשל (יומן M5, 10.12). חייב לצאת ASCII, והמקור נשמר ב-meta
+$p_he = mcl_plan_user( $expert );
+check( 'mc-expert-16' === $p_he['user']['user_nicename'], 'nicename עברי מוחלף בגרסה לטינית יציבה מהשם הטכני' );
+check( 'אסתר-גנן' === $p_he['meta']['_mc_legacy_nicename'], 'nicename המקורי נשמר ב-meta' );
+check( in_array( 'nicename_ascii_fallback', $p_he['notes'], true ), 'הערת nicename_ascii_fallback' );
+$lat = $expert; $lat['nicename'] = 'esther-ganan';
+$p_la = mcl_plan_user( $lat );
+check( 'esther-ganan' === $p_la['user']['user_nicename'] && ! isset( $p_la['meta']['_mc_legacy_nicename'] ), 'nicename לטיני נשאר כמו שהוא' );
+$mixed = $expert; $mixed['nicename'] = 'אסתר-גנן-0dfcb4';
+check( preg_match( '/^[a-z0-9][a-z0-9._-]*$/', mcl_plan_user( $mixed )['user']['user_nicename'] ) === 1, 'nicename מעורב (עברית ואותיות לטיניות) יוצא ASCII בלבד' );
 echo $fail ? "$fail of $n checks FAILED\n" : "OK: $n checks passed\n";
 exit( $fail ? 1 : 0 );

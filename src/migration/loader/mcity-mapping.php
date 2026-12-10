@@ -61,11 +61,21 @@ function mcl_plan_user( array $rec ) {
 	$bio  = isset( $rec['bio'] ) ? trim( (string) $rec['bio'] ) : '';
 	$desc = '' !== $bio ? $bio : ( isset( $rec['short_description'] ) ? trim( (string) $rec['short_description'] ) : '' );
 
+	// nicename: וורדפרס (sanitize_user במצב strict) מוחק אותיות שאינן ASCII, ובעברית מה שנשאר ריק
+	// ו-wp_insert_user נכשל ("empty nicename", יומן M5 10.12). עד החלטת X19 משתמשים בגרסה
+	// לטינית יציבה מהשם הטכני, והמקור העברי נשמר ב-meta להפניות 301.
+	$nice_in  = isset( $rec['nicename'] ) ? (string) $rec['nicename'] : '';
+	$nice_out = $nice_in;
+	if ( '' !== $nice_in && ! preg_match( '/^[a-z0-9][a-z0-9._-]*$/', $nice_in ) ) {
+		$nice_out        = substr( strtolower( str_replace( '_', '-', $rec['login'] ) ), 0, 50 );
+		$plan['notes'][] = 'nicename_ascii_fallback';
+	}
+
 	$plan['user'] = array_filter(
 		array(
 			'user_login'   => $rec['login'],
 			'user_email'   => $email,
-			'user_nicename' => isset( $rec['nicename'] ) ? $rec['nicename'] : '',
+			'user_nicename' => $nice_out,
 			'display_name' => $rec['display_name'],
 			'first_name'   => isset( $rec['first_name'] ) ? $rec['first_name'] : '',
 			'last_name'    => isset( $rec['last_name'] ) ? $rec['last_name'] : '',
@@ -84,6 +94,9 @@ function mcl_plan_user( array $rec ) {
 	$plan['meta']['_mc_legacy_kind'] = $kind;
 	if ( isset( $rec['legacy_id'] ) ) {
 		$plan['meta']['_mc_legacy_id'] = (string) $rec['legacy_id'];
+	}
+	if ( '' !== $nice_in && $nice_in !== $nice_out ) {
+		$plan['meta']['_mc_legacy_nicename'] = $nice_in;
 	}
 
 	if ( 'contributor' === $kind ) {
@@ -446,21 +459,4 @@ function mcl_reverse_matches( $back, array $cities, array $topics ) {
 		return $a;
 	};
 	return $norm( $bc ) === $norm( $cities ) && $norm( $bt ) === $norm( $topics );
-}
-
-/**
- * סוג השינוי ש-WordPress עשה ב-slug: truncated (נחתך, מה שנשמר הוא תחילית של המבוקש), suffixed (נוסף -N בגלל התנגשות, אחרי חיתוך או בלעדיו),
- * other (כל דבר אחר, למשל ניקוי תווים).
- */
-function mcl_slug_change_kind( $wanted, $got ) {
-	if ( $got === $wanted ) {
-		return 'same';
-	}
-	if ( preg_match( '/^(.*)-(\d+)$/su', $got, $m ) && ( $m[1] === $wanted || 0 === strpos( $wanted, $m[1] ) ) ) {
-		return 'suffixed';
-	}
-	if ( '' !== $got && 0 === strpos( $wanted, $got ) ) {
-		return 'truncated';
-	}
-	return 'other';
 }
