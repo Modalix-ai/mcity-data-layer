@@ -242,5 +242,13 @@ $p_la = mcl_plan_user( $lat );
 check( 'esther-ganan' === $p_la['user']['user_nicename'] && ! isset( $p_la['meta']['_mc_legacy_nicename'] ), 'nicename לטיני נשאר כמו שהוא' );
 $mixed = $expert; $mixed['nicename'] = 'אסתר-גנן-0dfcb4';
 check( preg_match( '/^[a-z0-9][a-z0-9._-]*$/', mcl_plan_user( $mixed )['user']['user_nicename'] ) === 1, 'nicename מעורב (עברית ואותיות לטיניות) יוצא ASCII בלבד' );
+// alias (החלטה 111): מומחה עם אימייל משותף מקבל את כתובת ה-alias, ולא נכתב בלי אימייל
+$al = $expert; $al['email_status'] = 'shared'; $al['email'] = 'expert-16@mcity.co.il'; $al['email_alias'] = true;
+$p_al = mcl_plan_user( $al );
+check( 'expert-16@mcity.co.il' === $p_al['user']['user_email'], 'alias נכתב כאימייל המשתמש' );
+check( ! in_array( 'no_email', $p_al['notes'], true ), 'מומחה עם alias לא מסומן no_email' );
+$sh = $expert; $sh['email_status'] = 'shared'; $sh['email'] = 'shared@example.com'; $sh['email_alias'] = false;
+$p_sh = mcl_plan_user( $sh );
+check( '' === $p_sh['user']['user_email'] && in_array( 'no_email', $p_sh['notes'], true ), 'אימייל משותף בלי alias לא נכתב (no_email)' );
 echo $fail ? "$fail of $n checks FAILED\n" : "OK: $n checks passed\n";
 exit( $fail ? 1 : 0 );

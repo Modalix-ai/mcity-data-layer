@@ -53,7 +53,10 @@ function mcl_plan_user( array $rec ) {
 	}
 
 	$plan['action'] = 'load';
-	$email          = ( isset( $rec['email_status'] ) && 'unique' === $rec['email_status'] && ! empty( $rec['email'] ) ) ? strtolower( trim( $rec['email'] ) ) : '';
+	// כתובת נכתבת אם היא ייחודית, או אם היא alias שהגירה יצרה (החלטה 111: email_alias=true, וה-email הוא expert-<id>@mcity.co.il).
+	// בלי התנאי השני מומחה עם אימייל משותף/פגום נכתב בלי אימייל ולא יקבל שאלות (יומן M5 10.12: no_email=10).
+	$email_ok = ( isset( $rec['email_status'] ) && 'unique' === $rec['email_status'] ) || ! empty( $rec['email_alias'] );
+	$email    = ( $email_ok && ! empty( $rec['email'] ) ) ? strtolower( trim( $rec['email'] ) ) : '';
 	if ( 'expert' === $kind && '' === $email ) {
 		$plan['notes'][] = 'no_email'; // בלי אימייל: המומחה לא יקבל שאלות (docs/10, החלטה 96)
 	}
