@@ -7,7 +7,8 @@ import html
 import re
 from collections import Counter, defaultdict
 
-from .config import RESERVED_SLUGS, load_expert_classes
+from .bio_clean import clean_bio
+from .config import RESERVED_SLUGS, load_email_alias_ids, load_expert_classes
 from .phpser import as_list, decode_field
 from .textutil import norm_name, slugify, strip_tags, unescape_db_artifacts
 
@@ -55,9 +56,15 @@ def _ymd(date_text):
     return "".join(m.groups()) if m else None
 
 
-def build_experts(db, domains_map, policy, as_of, classes=None):
+def alias_address(policy, rid):
+    """כתובת alias קבועה ממזהה המומחה (אותיות לטיניות וספרות בלבד)."""
+    return "%s-%d@%s" % (policy.alias_prefix, rid, policy.alias_domain)
+
+
+def build_experts(db, domains_map, policy, as_of, classes=None, alias_ids=None):
     """as_of: 'YYYYMMDD'. classes: סיווג ידני לפי id (ברירת מחדל: mappings/expert_records.csv). מחזיר (רשומות, סטטיסטיקה)."""
     classes = load_expert_classes() if classes is None else classes
+    alias_ids = load_email_alias_ids() if alias_ids is None else set(alias_ids)
     subf = {r["id"]: r for r in _all(db, "select id,name,field from rt_forum_subfields")}
     fields = {r["id"]: r for r in _all(db, "select id,name from rt_forum_fields")}
     expiry = {r["forum_expert"]: _ymd(r["expiry"]) for r in _all(db, "select forum_expert,expiry from rt_forum_experts_expiry_date")}
@@ -128,6 +135,8 @@ def build_experts(db, domains_map, policy, as_of, classes=None):
             flags.append("all_14_cities")
 
         # --- אימייל ---
+        # alias (החלטה 111): מי שהמייל שלו משותף, חסר או פגום, או שנרשם ב-mappings/email_alias_ids.csv,
+        # מקבל כתובת ייחודית expert-<id>@<alias_domain>. כולן מועברות בשרת המייל לתיבה אחת של mcity.
         e = (r["emails"] or "").strip().lower()
         if not e:
             email_status, email_out = "missing", ""
@@ -141,8 +150,13 @@ def build_experts(db, domains_map, policy, as_of, classes=None):
                 active_ids = [i for i in groups[e] if next(x for x in rows if x["id"] == i)["active"] == 1]
                 if active_ids and rid == min(active_ids):
                     email_out = e
-            if not email_out:
-                flags.append("email_pending")
+        email_alias = False
+        if policy.shared_email == "alias" and (email_status != "unique" or rid in alias_ids):
+            email_alias = True
+            email_out = alias_address(policy, rid)
+            flags.append("email_alias" if email_status != "unique" else "email_alias_requested")
+        elif not email_out:
+            flags.append("email_pending")
 
         # --- מנוי ופעילות ---
         end = expiry.get(rid)
@@ -160,7 +174,11 @@ def build_experts(db, domains_map, policy, as_of, classes=None):
         if pflag:
             flags.append("phone_" + pflag)
         m_extra = extra.get(rid, {})
-        bio = unescape_db_artifacts((m_extra.get("odot_text") or d.get("minisite_about") or "").strip(), newline="\n").strip() or None
+        bio_raw = unescape_db_artifacts((m_extra.get("odot_text") or d.get("minisite_about") or "").strip(), newline="\n").strip() or None
+        bio, bio_flags, _bst = clean_bio(bio_raw)  # החלטה 115: פסקאות, הדגשה, קישורים ורשימות בלבד
+        for bf in bio_flags:
+            flags.append(bf)
+            stats[bf] += 1
         short_desc = html.unescape(strip_tags(unescape_db_artifacts(r["description"]))) if r["description"] else None
         if not bio and short_desc:
             flags.append("bio_missing_short_only")
@@ -183,6 +201,8 @@ def build_experts(db, domains_map, policy, as_of, classes=None):
             "last_name": norm_name(r["real_surname"]) or None,
             "email": email_out,
             "email_status": email_status,
+            "email_alias": email_alias,
+            "email_original": e or None,
             "email_group_size": len(groups[e]) if e else 0,
             "mc_active": str(active),
             "mc_subscription_end": end,
@@ -214,12 +234,26 @@ def build_experts(db, domains_map, policy, as_of, classes=None):
             continue
         stats["experts"] += 1
         stats["email_" + email_status] += 1
+        if email_alias:
+            stats["email_alias"] += 1
         for h in hold:
             stats["hold_" + h] += 1
         if expired:
             stats["expired"] += 1
         if rec["hold"] == []:
             stats["ready"] += 1
+
+    # כל כתובת מייל שנכתבת חייבת להיות ייחודית (וורדפרס דורש), ושום alias לא מתנגש עם מייל אמיתי
+    seen = defaultdict(list)
+    for rec in recs:
+        if not rec.get("removed") and rec["email"]:
+            seen[rec["email"]].append(rec["legacy_id"])
+    dup = {k: v for k, v in seen.items() if len(v) > 1}
+    stats["email_output_duplicates"] = len(dup)
+    for k, ids in dup.items():
+        for rec in recs:
+            if rec["legacy_id"] in ids:
+                rec["flags"].append("email_output_duplicate")
 
     # nicename (קבוע לפי מדיניות slug, ייחודי)
     used, reserved = set(), set(RESERVED_SLUGS) | {"mcity-team", "mcity-editor"} | {v["slug"] for v in domains_map.values() if v.get("slug")}
@@ -312,3 +346,17 @@ def build_staff_and_writers(db, policy, experts_by_id=None):
     stats["articles_writer_deleted"] = sum(c for wid, c in counts.items() if wid not in writers and wid not in ("", "0"))
     stats["articles_writer_empty"] = sum(c for wid, c in counts.items() if wid in ("", "0"))
     return recs, index, stats, dups
+
+
+def alias_rows(experts):
+    """שורות לדוח הכתובות החלופיות. מכיל מידע אישי (מיילים), לכתוב רק מחוץ לריפו."""
+    out = []
+    for r in experts:
+        if r.get("removed") or not r.get("email_alias"):
+            continue
+        out.append({
+            "id": r["legacy_id"], "kind": r["kind"], "name": r["display_name"], "active": r["mc_active"],
+            "status": r["email_status"], "original_email": r.get("email_original") or "",
+            "group_size": r.get("email_group_size") or 0, "alias": r["email"],
+        })
+    return sorted(out, key=lambda x: (-x["group_size"], x["original_email"], x["id"]))
