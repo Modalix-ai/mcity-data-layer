@@ -94,6 +94,7 @@ function wp_insert_user( $d ) {
 function wp_slash( $v ) { return is_array( $v ) ? array_map( 'wp_slash', $v ) : ( is_string( $v ) ? addslashes( $v ) : $v ); }
 function wp_unslash( $v ) { return is_array( $v ) ? array_map( 'wp_unslash', $v ) : ( is_string( $v ) ? stripslashes( $v ) : $v ); }
 function update_user_meta( $id, $k, $v ) { $GLOBALS['S']['meta'][ $id ][ $k ] = wp_unslash( $v ); }
+function metadata_exists( $t, $id, $k ) { return isset( $GLOBALS['S']['meta'][ $id ] ) && array_key_exists( $k, $GLOBALS['S']['meta'][ $id ] ); }
 function get_user_meta( $id, $k, $single = false ) { return $GLOBALS['S']['meta'][ $id ][ $k ] ?? ''; }
 function get_userdata( $id ) { $u = $GLOBALS['S']['users'][ $id ]; return (object) array_merge( array( 'user_nicename' => 'x' ), $u ); }
 function update_field( $key, $value, $post ) {

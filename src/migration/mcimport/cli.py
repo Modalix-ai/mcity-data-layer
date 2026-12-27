@@ -19,7 +19,7 @@ from .config import Policy, load_domains, load_overrides
 from .forum import build_forum
 from .report import build_report
 from .textutil import norm_name
-from .users import build_experts, build_staff_and_writers
+from .users import alias_rows, build_experts, build_staff_and_writers
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
@@ -96,6 +96,31 @@ def run(db_path, out_dir, as_of=None, limit=None, policy=None, only=None, overri
     return manifest, rep
 
 
+def _email_aliases(a):
+    import csv
+    out_abs = os.path.abspath(a.out)
+    if out_abs == REPO_ROOT or out_abs.startswith(REPO_ROOT + os.sep):
+        raise SystemExit("הפלט מכיל מידע אישי ולכן אסור שיהיה בתוך הריפו: " + out_abs)
+    os.makedirs(out_abs, exist_ok=True)
+    policy = Policy.from_pairs(a.policy)
+    as_of = a.as_of or datetime.date.today().strftime("%Y%m%d")
+    db = sqlite3.connect("file:%s?mode=ro" % a.db, uri=True)
+    experts, _ = build_experts(db, load_domains(), policy, as_of)
+    db.close()
+    rows = alias_rows(experts)
+    with open(os.path.join(out_abs, "email-aliases.csv"), "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=["id", "kind", "name", "active", "status", "original_email", "group_size", "alias"])
+        w.writeheader()
+        w.writerows(rows)
+    with open(os.path.join(out_abs, "alias-forwarders.csv"), "w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["alias", "forward_to"])
+        w.writerows((r["alias"], a.forward_to) for r in rows)
+    by_status = Counter(r["status"] for r in rows)
+    print("כתובות alias: %d (%s) -> %s" % (len(rows), ", ".join("%s=%d" % kv for kv in sorted(by_status.items())), out_abs))
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="mcimport")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -114,13 +139,73 @@ def main(argv=None):
     c.add_argument("--manifest", required=True)
     c.add_argument("--report")
     c.add_argument("--db", help="אופציונלי: מחשב כמה כתבות איבדו תמונה ראשית, לפי שנה")
+    v = sub.add_parser("images-convert", help="המרת תמונות ל-WebP (מקור לקריאה בלבד, פלט לתיקייה חדשה מחוץ למקור)")
+    v.add_argument("--folder", required=True, help="תיקיית המקור (files_media), לא משתנה")
+    v.add_argument("--manifest", required=True, help="CSV מ-images-manifest")
+    v.add_argument("--out", required=True, help="תיקיית פלט חדשה; הקבצים ב-<out>/webp, הטבלה ב-<out>/images-converted.csv")
+    v.add_argument("--max-width", type=int, default=1600)
+    v.add_argument("--target-kb", type=int, default=150)
+    v.add_argument("--max-kb", type=int, default=250)
+    v.add_argument("--min-quality", type=int, default=60)
+    v.add_argument("--max-quality", type=int, default=82)
+    v.add_argument("--workers", type=int, default=0, help="0 = מספר הליבות פחות אחת")
+    v.add_argument("--source", help="רק מקור אחד (למשל article_main)")
+    v.add_argument("--limit", type=int, help="רק N הקבצים הראשונים (לבדיקה)")
+    v.add_argument("--dry-run", action="store_true", help="תכנון בלבד, בלי המרה")
+    v.add_argument("--force", action="store_true", help="המרה מחדש גם לקבצים שכבר הומרו")
+    v.add_argument("--tolerate-truncated", action="store_true", help="לקבל קבצים חתוכים (נטענים חלקית)")
+    q = sub.add_parser("completeness", help="דוח חוסרים למומחים (CSV) לבדיקת הלקוח, מקבצי הפלט של run. מכיל שמות: מחוץ לריפו")
+    q.add_argument("--run-dir", required=True, help="תיקיית הפלט של run (users.jsonl, articles.jsonl)")
+    q.add_argument("--out", required=True, help="תיקיית פלט (מחוץ לריפו)")
+    q.add_argument("--as-of")
+    e = sub.add_parser("email-aliases", help="רשימת המומחים שמקבלים כתובת alias (CSV, מכיל מידע אישי: מחוץ לריפו)")
+    e.add_argument("--db", required=True)
+    e.add_argument("--out", required=True, help="תיקיית פלט (מחוץ לריפו)")
+    e.add_argument("--as-of")
+    e.add_argument("--policy", action="append", default=[])
+    e.add_argument("--forward-to", default="info@mcity.co.il", help="היעד בקובץ ההעברות ל-SPD")
     a = ap.parse_args(argv)
+    if a.cmd == "email-aliases":
+        return _email_aliases(a)
+    if a.cmd == "completeness":
+        from . import completeness as cp
+        out_abs = os.path.abspath(a.out)
+        if out_abs == REPO_ROOT or out_abs.startswith(REPO_ROOT + os.sep):
+            raise SystemExit("הפלט מכיל שמות אמיתיים ולכן אסור שיהיה בתוך הריפו: " + out_abs)
+        os.makedirs(out_abs, exist_ok=True)
+        as_of = a.as_of or datetime.date.today().strftime("%Y%m%d")
+        users = cp.read_jsonl(os.path.join(a.run_dir, "users.jsonl"))
+        rows, held = cp.expert_rows(users, as_of)
+        cols = list(rows[0].keys()) if rows else []
+        cp.write_csv(os.path.join(out_abs, "completeness-experts.csv"), rows, cols)
+        cp.write_csv(os.path.join(out_abs, "completeness-held.csv"), held, ["id", "name", "reason", "field"])
+        n_art, art = cp.article_summary(cp.read_jsonl(os.path.join(a.run_dir, "articles.jsonl")))
+        print("מומחים: {} (ממתינים להחלטה: {}); כתבות לכתיבה: {:,}; חוסרים בכתבות: {}".format(len(rows), len(held), n_art, dict(art)))
+        return 0
     if a.cmd == "images-manifest":
         from . import images
         rows = images.build_manifest(a.db)
         images.write_manifest(rows, a.out)
         print("קבצים צפויים: {:,} -> {}".format(len(rows), a.out))
         return 0
+    if a.cmd == "images-convert":
+        from . import images, images_convert as ic
+        try:
+            res = ic.run(a.folder, images.read_manifest(a.manifest), a.out, a.source, a.limit, a.workers, a.dry_run,
+                         max_width=a.max_width, target_kb=a.target_kb, max_kb=a.max_kb, min_quality=a.min_quality,
+                         max_quality=a.max_quality, force=a.force, tolerate_truncated=a.tolerate_truncated)
+        except ValueError as ex:
+            print("שגיאה:", ex, file=sys.stderr)
+            return 2
+        if a.dry_run:
+            print(ic.format_plan(res))
+            return 0
+        ic.write_csv(res["results"], os.path.join(res["out"], "images-converted.csv"))
+        text = ic.format_report(res)
+        with open(os.path.join(res["out"], "images-convert-report.md"), "w", encoding="utf-8") as f:
+            f.write(text)
+        print(text)
+        return 1 if any(r["status"] == "failed" for r in res["results"]) else 0
     if a.cmd == "images-check":
         from . import images
         text = images.format_check(images.check_folder(a.folder, images.read_manifest(a.manifest), a.db))

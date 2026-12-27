@@ -28,8 +28,11 @@ class Policy:
     circles: str = "include"             # exclude | hold | include   (הלקוח, 24.11: מעגלי נטוורקינג נשארים: לפי אזור, עיר ותחום)
     removed_records: str = "exclude"     # exclude | hold   (הלקוח, 24.11: רשומות בדיקה וחשבונות פנימיים מוסרים, וגם master - הבית של המתווכים)
     removed_sections: str = "exclude"    # exclude | include   (הלקוח, 25.11: מדורים שהוסרו, והכתבות שלהם, ראו mappings/removed_sections.csv)
+    body_spacing: bool = True            # רווח בין מילים בגבולות תגיות בגוף הכתבה (כמו בביו). הכתבות עצמן עוברות כמות שהן
     realestate_experts: str = "hold"     # hold | include
-    shared_email: str = "blank"          # blank | keep_first_active
+    shared_email: str = "alias"          # alias | blank | keep_first_active   (alias, החלטה 111: כתובת ייחודית בדומיין mcity לכל מי שהמייל שלו משותף, חסר או פגום)
+    alias_domain: str = "mcity.co.il"    # הדומיין של כתובות ה-alias. ההעברה לתיבה אחת מוגדרת בשרת המייל (SPD), לא כאן
+    alias_prefix: str = "expert"         # expert-<id>@<domain>
     section_exclusion: str = "hold"      # hold | include  (כתבות שכל המדורים שלהן נדל"ן/בחירות/בדיקה)
     forum: str = "exclude"               # exclude | hold | include  (הלקוח: שאלות שפורסמו ולא הומרו לכתבה מוסרות)
     # --- תלויי מעצב ---
@@ -72,6 +75,32 @@ def load_expert_classes(path=None):
         for row in csv.DictReader(f):
             if row.get("id"):
                 out[int(row["id"])] = row
+    return out
+
+
+def load_email_alias_ids(path=None):
+    """מומחים שצריכים כתובת alias גם אם יש להם מייל אישי ייחודי (למשל ביקשו שלא לשלוח לכתובת שלהם).
+    קובץ אופציונלי mappings/email_alias_ids.csv עם עמודות id,note. מחזיר קבוצת מזהים."""
+    import csv
+    path = path or os.path.join(MAPPINGS_DIR, "email_alias_ids.csv")
+    if not os.path.exists(path):
+        return set()
+    with open(path, encoding="utf-8", newline="") as f:
+        return {int(r["id"]) for r in csv.DictReader(f) if (r.get("id") or "").strip().isdigit()}
+
+
+def load_address_overrides(path=None):
+    """כתובות שהלקוח השלים או תיקן: mappings/expert_address_overrides.csv עם העמודות id,address,note.
+    הערך נכתב כמו שהוא (הלקוח אחראי לפורמט 'רחוב מספר, עיר'). מחזיר id -> כתובת."""
+    import csv
+    path = path or os.path.join(MAPPINGS_DIR, "expert_address_overrides.csv")
+    out = {}
+    if not os.path.exists(path):
+        return out
+    with open(path, encoding="utf-8", newline="") as f:
+        for row in csv.DictReader(f):
+            if (row.get("id") or "").strip().isdigit() and (row.get("address") or "").strip():
+                out[int(row["id"])] = row["address"].strip()
     return out
 
 

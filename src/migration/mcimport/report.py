@@ -38,6 +38,7 @@ def build_report(policy, as_of, sec_cls, secs_by_id, sec_article_counts, stat_us
         ("מתפרסמות / טיוטה", "{:,} / {:,}".format(s["status_publish"], s["status_draft"])),
         ("עירוניות / ארציות", "{:,} / {:,}".format(s["scope_city"], s["scope_national"])),
         ("התנגשויות slug", "{:,}".format(s["slug_collisions"])),
+        ("גוף כתבה: רווחים שנוספו בגבולות תגיות / כתבות שהושפעו", "{:,} / {:,}".format(s["body_spaces_added"], s["body_articles_spaced"])),
     ], ["נושא", "כמות"]))
     L.append("")
     L.append("### הוסרו לפי החלטת הלקוח (לא נכתבות, לא ממתינות)")

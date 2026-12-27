@@ -57,6 +57,12 @@ $cnt = count( $GLOBALS['S']['users'] );
 $cli->load_users( array(), array( 'file' => $tmp, 'allow-host' => 'mcityportal.ussl.co.il', 'commit' => true ) );
 ok( count( $GLOBALS['S']['users'] ) === $cnt, 'second run creates no duplicates' );
 
+// שעות פעילות ריקות נכתבות פעם אחת ולא נדרסות בהרצה חוזרת (המעצב: ריק במקום ברירת המחדל של הכרטיס)
+ok( '' === $GLOBALS['S']['meta'][ $expert_id ]['bc_hours_mon_from'] && '0' === $GLOBALS['S']['meta'][ $expert_id ]['bc_hours_sat_closed'], 'hours: empty defaults written on create' );
+$GLOBALS['S']['meta'][ $expert_id ]['bc_hours_mon_from'] = '08:00:00'; // הלקוח מילא ידנית
+$cli->load_users( array(), array( 'file' => $tmp, 'allow-host' => 'mcityportal.ussl.co.il', 'commit' => true ) );
+ok( '08:00:00' === $GLOBALS['S']['meta'][ $expert_id ]['bc_hours_mon_from'], 'hours: a re-run does not overwrite a value filled in by hand' );
+
 // לא InnoDB: ניסיון מסרב
 $wpdb->engine = 'MyISAM';
 ok( false !== fails( function () use ( $cli, $tmp ) { $cli->load_users( array(), array( 'file' => $tmp, 'allow-host' => 'mcityportal.ussl.co.il' ) ); } ), 'dry-run refuses MyISAM' );
@@ -180,6 +186,12 @@ ok( 1 === ( $r['slug_changes']['truncated'] ?? 0 ), 'articles: a truncated slug 
 $reset_posts();
 $cli->load_articles( array(), array( 'file' => $atmp, 'allow-host' => $H, 'staff-map' => 'staff:mcity=kobi', 'skip-terms' => true ) );
 ok( array() === $last_report()['stored_differs_from_sent'], 'articles: clean articles report no integrity differences' );
+
+// --draft-only: כתיבה אמיתית כטיוטה בלבד
+$reset_posts();
+$cli->load_articles( array(), array( 'file' => $atmp, 'allow-host' => $H, 'staff-map' => 'staff:mcity=kobi', 'skip-terms' => true, 'draft-only' => true, 'commit' => true ) );
+ok( 3 === count( $GLOBALS['S']['posts'] ) && array( 'draft' ) === array_values( array_unique( array_column( $GLOBALS['S']['posts'], 'post_status' ) ) ), 'articles: --draft-only writes every article as a draft' );
+ok( true === $last_report()['args']['draft_only'], 'articles: report shows draft_only' );
 
 // תקציב זמן והמשכיות (למריץ הרשת): עוצר בלי לאבד רשומה, ומחזיר מאיפה להמשיך
 $reset_posts();

@@ -47,6 +47,17 @@ foreach ( array_keys( $p['acf'] ) as $name ) {
 	check( isset( MCL_FIELD_KEYS[ $name ] ), "acf name $name has a field key" );
 }
 
+// 1א. שעות פעילות ריקות ורשתות חברתיות (27.12)
+check( '' === $p['meta_defaults']['bc_hours_sun_from'] && '' === $p['meta_defaults']['bc_hours_sat_to'] && 14 + 1 === count( $p['meta_defaults'] ), 'hours: from/to empty for 7 days, plus sat closed' );
+check( '0' === $p['meta_defaults']['bc_hours_sat_closed'] && ! isset( $p['meta_defaults']['bc_hours_sun_closed'] ), 'hours: closed=0 only for Saturday' );
+check( ! isset( $p['meta']['instagram'] ) && ! isset( $p['meta']['linkedin'] ) && ! isset( $p['meta']['youtube'] ), 'social: missing values are not written' );
+$with_social = array_merge( $expert, array( 'instagram' => 'https://www.instagram.com/x/', 'linkedin' => 'https://il.linkedin.com/in/x', 'youtube' => 'https://youtube.com/@x', 'tiktok' => 'https://tiktok.com/@x', 'whatsapp' => '052-1234567', 'user_url' => 'https://x.example' ) );
+$ps = mcl_plan_user( $with_social );
+check( 'https://www.instagram.com/x/' === $ps['meta']['instagram'] && 'https://il.linkedin.com/in/x' === $ps['meta']['linkedin'] && 'https://youtube.com/@x' === $ps['meta']['youtube'], 'social: instagram, linkedin, youtube written as Yoast usermeta' );
+check( 'https://tiktok.com/@x' === $ps['meta']['bc_tiktok'] && '052-1234567' === $ps['meta']['bc_whatsapp'] && 'https://x.example' === $ps['user']['user_url'], 'social: tiktok, whatsapp and user_url' );
+$pc = mcl_plan_user( array( 'key' => 'writer:1', 'kind' => 'contributor', 'login' => 'w1', 'role' => 'contributor', 'display_name' => 'כותב', 'hold' => array() ) );
+check( empty( $pc['meta_defaults'] ), 'contributors get no card fields' );
+
 // 2. bio קיים: בו משתמשים, ו-short נשמר כמטא
 $e2 = $expert;
 $e2['bio'] = 'ביוגרפיה ארוכה';

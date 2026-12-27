@@ -13,6 +13,7 @@ from collections import Counter
 from .config import RESERVED_SLUGS, load_removed_sections
 from .phpser import as_list, decode_field
 from .sections import SUBAREA_REGION, classify_all
+from .body_spacing import space_tag_boundaries
 from .textutil import assign_slugs, clean_content, extract_refs, norm_name, strip_tags, to_gmt, unescape_db_artifacts
 from .users import classify_writer
 
@@ -169,6 +170,11 @@ def build_articles(db, domains_map, sec_cls, secs_by_id, experts_by_id, writer_i
 
         # --- תוכן ---
         content, cstats = clean_content(a["content"])
+        if policy.body_spacing:
+            content, spaced = space_tag_boundaries(content)
+            stats["body_spaces_added"] += spaced
+            if spaced:
+                stats["body_articles_spaced"] += 1
         refs = extract_refs(content)
         for k, v in cstats.items():
             stats["content_" + k] += v

@@ -265,6 +265,12 @@ class MCity_Loader_Command {
 		foreach ( $plan['acf'] as $name => $value ) {
 			update_field( MCL_FIELD_KEYS[ $name ], $value, 'user_' . $id );
 		}
+		// ערכי ברירת מחדל (למשל שעות פעילות ריקות): רק אם המפתח עוד לא קיים, כדי שהרצה חוזרת לא תדרוס מה שמולא ידנית
+		foreach ( isset( $plan['meta_defaults'] ) ? $plan['meta_defaults'] : array() as $k => $v ) {
+			if ( ! metadata_exists( 'user', $id, $k ) ) {
+				update_user_meta( $id, $k, $v );
+			}
+		}
 
 		// ערים
 		if ( isset( $plan['city_slugs'] ) && $plan['city_slugs'] ) {
@@ -298,6 +304,7 @@ class MCity_Articles_Command {
 	private $staff       = array(); // staff:key ← מזהה משתמש
 	private $examples    = array();
 	private $integrity_examples = array();
+	private $draft_only = false; // --draft-only: הכול נכתב כטיוטה (לבדיקה בעותק בלי חשיפה לגולשים)
 
 	/** טוען כתבות. ההגדרות של הפקודה (OPTIONS) ב-MCity_Command::load_articles. */
 	public function run( $args, $assoc ) {
@@ -308,6 +315,7 @@ class MCity_Articles_Command {
 		$commit     = ! empty( $assoc['commit'] );
 		$update     = ! empty( $assoc['update'] );
 		$skip_terms = ! empty( $assoc['skip-terms'] );
+		$this->draft_only = ! empty( $assoc['draft-only'] );
 		$batch      = isset( $assoc['batch'] ) ? max( 1, (int) $assoc['batch'] ) : 500;
 		$offset     = isset( $assoc['offset'] ) ? max( 0, (int) $assoc['offset'] ) : 0;
 		$limit      = isset( $assoc['limit'] ) ? max( 0, (int) $assoc['limit'] ) : 0;
@@ -437,7 +445,7 @@ class MCity_Articles_Command {
 			'mode' => $commit ? 'COMMIT' : 'DRY-RUN (rolled back)',
 			'next_offset' => max( $offset, $last_line ),
 			'finished' => ! $time_stop && ( ! $limit || $st['seen'] < $limit ),
-			'args' => array( 'offset' => $offset, 'limit' => $limit, 'since' => $since, 'update' => $update, 'skip_terms' => $skip_terms, 'batch' => $batch ),
+			'args' => array( 'offset' => $offset, 'limit' => $limit, 'since' => $since, 'update' => $update, 'skip_terms' => $skip_terms, 'draft_only' => $this->draft_only, 'batch' => $batch ),
 			'stats' => $st, 'terms' => $tm, 'slug_changed_by_wordpress' => $slug_changed, 'slug_changes' => $slug_kinds, 'stored_differs_from_sent' => $integ, 'stored_differs_examples' => $this->integrity_examples,
 			'skipped' => $skips, 'author_missing_examples' => $this->examples, 'notes' => $notes,
 			'shape_examples' => isset( $GLOBALS['mcl_shape_examples'] ) ? $GLOBALS['mcl_shape_examples'] : array(),
@@ -472,6 +480,9 @@ class MCity_Articles_Command {
 		global $wpdb;
 		$post                = $plan['post'];
 		$post['post_author'] = $author;
+		if ( $this->draft_only ) {
+			$post['post_status'] = 'draft';
+		}
 		if ( $existing ) {
 			$post['ID'] = $existing;
 		}
@@ -763,6 +774,9 @@ class MCity_Command {
 	 *
 	 * [--update]
 	 * : לעדכן כתבות קיימות. בלי הדגל, כתבה שכבר נטענה מדולגת (כדי לא לדרוס עריכות ידניות).
+	 *
+	 * [--draft-only]
+	 * : לכתוב את כל הכתבות כטיוטה (לבדיקה בעותק, בלי שגולשים יראו אותן).
 	 *
 	 * [--skip-terms]
 	 * : לא לכתוב קטגוריות (לבדיקה בלי תוסף mcity-tools). הכתבות יקבלו קטגוריית ברירת מחדל.

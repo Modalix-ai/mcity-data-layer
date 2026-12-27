@@ -8,7 +8,8 @@ import re
 from collections import Counter, defaultdict
 
 from .bio_clean import clean_bio
-from .config import RESERVED_SLUGS, load_email_alias_ids, load_expert_classes
+from .addresses import normalize_address
+from .config import RESERVED_SLUGS, load_address_overrides, load_email_alias_ids, load_expert_classes
 from .phpser import as_list, decode_field
 from .textutil import norm_name, slugify, strip_tags, unescape_db_artifacts
 
@@ -61,9 +62,19 @@ def alias_address(policy, rid):
     return "%s-%d@%s" % (policy.alias_prefix, rid, policy.alias_domain)
 
 
-def build_experts(db, domains_map, policy, as_of, classes=None, alias_ids=None):
+_INSTAGRAM_RE = re.compile(r"^https?://([a-z0-9-]+\.)?instagram\.com/\S+$", re.I)
+
+
+def clean_instagram(v):
+    """רק קישור אינסטגרם מלא. כל דבר אחר (שם משתמש, קישור לאתר אחר) לא נכתב."""
+    v = (v or "").strip() if isinstance(v, str) else ""
+    return v if _INSTAGRAM_RE.match(v) else None
+
+
+def build_experts(db, domains_map, policy, as_of, classes=None, alias_ids=None, address_overrides=None):
     """as_of: 'YYYYMMDD'. classes: סיווג ידני לפי id (ברירת מחדל: mappings/expert_records.csv). מחזיר (רשומות, סטטיסטיקה)."""
     classes = load_expert_classes() if classes is None else classes
+    address_overrides = load_address_overrides() if address_overrides is None else address_overrides
     alias_ids = load_email_alias_ids() if alias_ids is None else set(alias_ids)
     subf = {r["id"]: r for r in _all(db, "select id,name,field from rt_forum_subfields")}
     fields = {r["id"]: r for r in _all(db, "select id,name from rt_forum_fields")}
@@ -189,7 +200,14 @@ def build_experts(db, domains_map, policy, as_of, classes=None, alias_ids=None):
                 minisite[k] = m_extra[k]
 
         city_id = d.get("city")
-        address = (d.get("address") or "").strip()
+        raw_address = (d.get("address") or "").strip()
+        address, address_status, address_suggestion = normalize_address(raw_address, cities, address_overrides.get(rid))
+        if address_status not in ("ok", "city_only", "override"):
+            flags.append("address_" + address_status)
+        stats["address_" + address_status] += 1
+        insta = clean_instagram(minisite.get("instagram"))
+        if minisite.get("instagram") and not insta:
+            flags.append("instagram_not_a_link")
         rec = {
             "key": "expert:%d" % rid,
             "kind": "circle" if rclass == "circle" else "expert",
@@ -209,9 +227,15 @@ def build_experts(db, domains_map, policy, as_of, classes=None, alias_ids=None):
             "profession": cats[0]["subfield"] if cats else None,
             "phone": phone,
             "address": address or None,
+            "address_raw": raw_address if (raw_address and raw_address != address) else None,
+            "address_status": address_status,
+            "address_suggestion": address_suggestion,
             "address_fallback_city_id": city_id if (not address and city_id) else None,
             "url_business_card": (d.get("link_out") or "").strip() or None,
             "facebook": (d.get("facebook") or "").strip() or None,
+            "instagram": insta,
+            "linkedin": (d.get("linkedin") or "").strip() or None,   # אין בנתונים הישנים; מוכן לקובץ השלמות
+            "youtube": (d.get("youtube") or "").strip() or None,
             "bio": bio,
             "short_description": short_desc,
             "author_categories": cats,

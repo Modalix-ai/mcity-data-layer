@@ -21,12 +21,18 @@ if ( ! defined( 'MCL_FIELD_KEYS' ) ) {
 	) );
 }
 
+/** מפתחות usermeta של רשתות חברתיות (Yoast). facebook כבר היה, instagram ו-linkedin ו-youtube נוספו 27.12. */
+const MCL_SOCIAL_META = array( 'facebook', 'instagram', 'linkedin', 'youtube' );
+/** ימי השבוע בשמות השדות bc_hours_<יום>_from/_to/_closed של אתר הכרטיסים. */
+const MCL_HOURS_DAYS = array( 'sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat' );
+
 /**
  * @param array $rec  שורה מ-users.jsonl
- * @return array {action: load|skip, reason, user: array, acf: array, meta: array, city_slugs: string[], notes: string[]}
+ * @return array {action: load|skip, reason, user: array, acf: array, meta: array, meta_defaults: array, city_slugs: string[], notes: string[]}
+ *   meta_defaults: נכתבים רק אם המפתח עוד לא קיים אצל המשתמש, כדי שהרצה חוזרת לא תדרוס מה שהלקוח מילא בינתיים.
  */
 function mcl_plan_user( array $rec ) {
-	$plan = array( 'action' => 'skip', 'reason' => '', 'user' => array(), 'acf' => array(), 'meta' => array(), 'city_slugs' => array(), 'notes' => array() );
+	$plan = array( 'action' => 'skip', 'reason' => '', 'user' => array(), 'acf' => array(), 'meta' => array(), 'meta_defaults' => array(), 'city_slugs' => array(), 'notes' => array() );
 	$kind = isset( $rec['kind'] ) ? $rec['kind'] : '';
 
 	if ( ! empty( $rec['hold'] ) ) {
@@ -126,9 +132,29 @@ function mcl_plan_user( array $rec ) {
 	}
 	$plan['acf'] = $acf;
 
-	if ( ! empty( $rec['facebook'] ) ) {
-		$plan['meta']['facebook'] = (string) $rec['facebook']; // שדה של Yoast, מפתח usermeta בשם facebook (docs/12)
+	// רשתות חברתיות: מפתחות usermeta של Yoast (docs/12) ואותם שדות שאתר הכרטיסים קורא. נכתבים רק אם יש ערך: שדה חסר לא חוסם כלום.
+	foreach ( MCL_SOCIAL_META as $f ) {
+		if ( ! empty( $rec[ $f ] ) ) {
+			$plan['meta'][ $f ] = (string) $rec[ $f ];
+		}
 	}
+	if ( ! empty( $rec['tiktok'] ) ) {
+		$plan['meta']['bc_tiktok'] = (string) $rec['tiktok'];
+	}
+	if ( ! empty( $rec['whatsapp'] ) ) {
+		$plan['meta']['bc_whatsapp'] = (string) $rec['whatsapp'];
+	}
+	if ( ! empty( $rec['user_url'] ) ) {
+		$plan['user']['user_url'] = (string) $rec['user_url']; // wp_users.user_url, שדה "אתר" בכרטיס
+	}
+
+	// שעות פעילות (המעצב, 22.12): אם לא נכתבות בכלל, הכרטיס מציג א'-ה' 09:00-18:00 ו' עד 13:00. אין לנו שעות אמיתיות,
+	// ולכן כותבים ערך ריק בכל שדות from ו-to ו-0 ב-closed של שבת, כדי שלא יוצגו שעות שגויות. רק אם עוד לא נכתבו.
+	foreach ( MCL_HOURS_DAYS as $day ) {
+		$plan['meta_defaults'][ 'bc_hours_' . $day . '_from' ] = '';
+		$plan['meta_defaults'][ 'bc_hours_' . $day . '_to' ]   = '';
+	}
+	$plan['meta_defaults']['bc_hours_sat_closed'] = '0';
 
 	// ערים: slugים. הפיכה למזהי מונחים נעשית בטוען (צריך וורדפרס)
 	$cities = isset( $rec['cities'] ) && is_array( $rec['cities'] ) ? array_values( array_unique( $rec['cities'] ) ) : array();
