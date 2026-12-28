@@ -175,7 +175,7 @@ function mcl_plan_user( array $rec ) {
 		$plan['meta']['_mc_legacy_short_description'] = (string) $rec['short_description'];
 	}
 	if ( ! empty( $rec['avatar_file'] ) ) {
-		$plan['meta']['_mc_legacy_avatar_file'] = (string) $rec['avatar_file']; // תמונות: ממתין לפורמטים מהמעצב
+		$plan['meta']['_mc_legacy_avatar_file'] = (string) $rec['avatar_file']; // נשמר כאן; משויך אחר כך על ידי wp mcity assign-images
 	}
 	if ( ! empty( $rec['minisite'] ) ) {
 		$plan['meta']['_mc_legacy_minisite'] = mcl_json( $rec['minisite'] ); // המיניסייטים עוד לא נבנו (X4)
@@ -340,8 +340,8 @@ function mcl_plan_article( array $rec ) {
 		$plan['notes'][]               = 'post_section_not_written';
 	}
 	if ( ! empty( $rec['image_file'] ) ) {
-		$m['_mc_legacy_image_file'] = (string) $rec['image_file']; // תמונות: ממתין לצינור התמונות (M4) ולפורמט מהמעצב
-		$plan['notes'][]            = 'thumbnail_not_written';
+		$m['_mc_legacy_image_file'] = (string) $rec['image_file']; // נשמר כאן; התמונה הראשית משויכת אחר כך על ידי wp mcity assign-images (אחרי load-images)
+		$plan['notes'][]            = 'thumbnail_pending_assign_images';
 	}
 	if ( ! empty( $rec['image_credit'] ) ) {
 		$m['_mc_legacy_image_credit'] = (string) $rec['image_credit'];
@@ -356,7 +356,7 @@ function mcl_plan_article( array $rec ) {
 		$m['_mc_legacy_youtube'] = mcl_json( $rec['refs']['youtube'] );
 	}
 	if ( ! empty( $rec['refs']['inline_images'] ) ) {
-		$plan['notes'][] = 'inline_images_not_rewritten'; // נתיבי /files_media/ בגוף הכתבה עוד לא הוחלפו (M4, M8)
+		$plan['notes'][] = 'inline_images_pending_rewrite_bodies'; // הנתיבים נשארים כמו שהם עד wp mcity rewrite-bodies (אחרי load-images)
 	}
 	if ( ! empty( $rec['marketing_kind'] ) ) {
 		$m['_mc_legacy_marketing_kind'] = (string) $rec['marketing_kind'];

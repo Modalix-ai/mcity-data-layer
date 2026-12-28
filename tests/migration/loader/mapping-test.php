@@ -129,7 +129,7 @@ check( 'body-and-soul' === $p['meta']['_mc_legacy_topic_primary'] && '["body-and
 check( 'article:334' === $p['meta']['_mc_legacy_key'] && '334' === $p['meta']['_mc_legacy_id'] && '58884' === $p['meta']['_mc_legacy_url'], 'legacy identifiers' );
 check( '1' === $p['meta']['_mc_legacy_hide_date'] && '[5,6]' === $p['meta']['_mc_legacy_related'] && '["abc"]' === $p['meta']['_mc_legacy_youtube'], 'legacy private meta (decision 87)' );
 check( 'תקציר' === $p['yoast']['_yoast_wpseo_metadesc'] && ! isset( $p['yoast']['_yoast_wpseo_title'] ), 'yoast description from excerpt, no title when seo_title empty' );
-check( in_array( 'post_section_not_written', $p['notes'], true ) && in_array( 'inline_images_not_rewritten', $p['notes'], true ) && in_array( 'thumbnail_not_written', $p['notes'], true ), 'notes for what is not written yet' );
+check( in_array( 'post_section_not_written', $p['notes'], true ) && in_array( 'inline_images_pending_rewrite_bodies', $p['notes'], true ) && in_array( 'thumbnail_pending_assign_images', $p['notes'], true ), 'notes for what is not written yet' );
 $a2 = $art; $a2['seo_title'] = 'כותרת SEO';
 check( 'כותרת SEO' === mcl_plan_article( $a2 )['yoast']['_yoast_wpseo_title'], 'seo_title goes to yoast' );
 foreach ( array( 'pending', 'future', 'private', 'trash', '' ) as $bad ) {

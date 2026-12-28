@@ -698,6 +698,8 @@ class MCity_Probe_Command {
 }
 
 require_once __DIR__ . '/mcity-t2.php';
+require_once __DIR__ . '/mcity-media.php';
+require_once __DIR__ . '/mcity-finish.php';
 
 /**
  * פקודת האב `wp mcity`. פקודה אחת עם תתי-פקודות (ולא כמה פקודות נפרדות), כדי שלא תהיה תלות בסדר רישום של פקודת אב.
@@ -792,6 +794,197 @@ class MCity_Command {
 	 */
 	public function load_articles( $args, $assoc ) {
 		( new MCity_Articles_Command() )->run( $args, $assoc );
+	}
+
+	/**
+	 * M4/M6b: מעלה את תמונות ה-WebP שהומרו (images-convert) ויוצר קבצים מצורפים. ניסיון: לא מעתיק קבצים ולא כותב כלום.
+	 * לא משייך לכתבות ולמומחים (זה assign-images). אידמפוטנטי לפי שם הקובץ הישן.
+	 *
+	 * ## OPTIONS
+	 *
+	 * --csv=<path>
+	 * : images-converted.csv מפלט images-convert.
+	 *
+	 * --dir=<path>
+	 * : התיקייה עם קבצי ה-webp (הפלט של images-convert).
+	 *
+	 * --allow-host=<host>
+	 * : חובה. דומיין האתר שמותר לרוץ עליו.
+	 *
+	 * [--sizes=<none|all>]
+	 * : none (ברירת מחדל): בלי גדלים נגזרים. all: וורדפרס יוצר את כל הגדלים (כבד ואיטי בשרת עם מגבלת דיסק).
+	 *
+	 * [--offset=<n>] [--limit=<n>] [--batch=<n>] [--max-seconds=<n>]
+	 * : קבוצות והמשך אחרי הפסקה.
+	 *
+	 * [--commit]
+	 * : כתיבה אמיתית (העתקת קבצים ויצירת קבצים מצורפים).
+	 *
+	 * [--report=<path>]
+	 * : דוח JSON לקובץ (מחוץ לריפו).
+	 *
+	 * @subcommand load-images
+	 * @when after_wp_load
+	 */
+	public function load_images( $args, $assoc ) {
+		( new MCity_Images_Command() )->run( $args, $assoc );
+	}
+
+	/**
+	 * משייך תמונה ראשית לכתבות ותמונת פרופיל (rca_user_avatar) למומחים, מהקבצים המצורפים שנוצרו. לא דורס שיוך קיים בלי --force.
+	 *
+	 * ## OPTIONS
+	 *
+	 * --allow-host=<host>
+	 * : חובה.
+	 *
+	 * [--target=<all|articles|experts>]
+	 * : ברירת מחדל all.
+	 *
+	 * [--avatar-meta=<name>]
+	 * : שם ה-usermeta של תמונת המומחה. ברירת מחדל rca_user_avatar (מה שהגשר של המעצב קורא).
+	 *
+	 * [--force]
+	 * : לדרוס שיוך קיים.
+	 *
+	 * [--offset=<n>] [--limit=<n>] [--batch=<n>] [--max-seconds=<n>] [--commit] [--report=<path>]
+	 *
+	 * @subcommand assign-images
+	 * @when after_wp_load
+	 */
+	public function assign_images( $args, $assoc ) {
+		( new MCity_Assign_Images_Command() )->run( $args, $assoc );
+	}
+
+	/**
+	 * M8: מחליף בגוף הכתבות נתיבי files_media לקבצים החדשים, ואופציונלית קישורים פנימיים (?id=) ושם מותג. כותב ישירות ל-post_content.
+	 *
+	 * ## OPTIONS
+	 *
+	 * --allow-host=<host>
+	 * : חובה.
+	 *
+	 * [--no-images]
+	 * : לא להחליף נתיבי תמונות.
+	 *
+	 * [--links]
+	 * : להחליף קישורים פנימיים ישנים (?id=N) לכתובת הקבועה החדשה.
+	 *
+	 * [--brand-rules=<path>]
+	 * : קובץ כללי שם מותג, שורה לכל כלל "ישן<TAB>חדש". בלי הקובץ אין החלפה (הכלל עוד לא הוחלט).
+	 *
+	 * [--offset=<n>] [--limit=<n>] [--batch=<n>] [--max-seconds=<n>] [--commit] [--report=<path>]
+	 *
+	 * @subcommand rewrite-bodies
+	 * @when after_wp_load
+	 */
+	public function rewrite_bodies( $args, $assoc ) {
+		( new MCity_Bodies_Command() )->run( $args, $assoc );
+	}
+
+	/**
+	 * M7: כתבות קשורות. מתרגם מזהים ישנים (_mc_legacy_related) למזהי פוסט חדשים (_mc_related_ids). רץ אחרי ייבוא הכתבות.
+	 *
+	 * ## OPTIONS
+	 *
+	 * --allow-host=<host>
+	 * : חובה.
+	 *
+	 * [--offset=<n>] [--limit=<n>] [--batch=<n>] [--max-seconds=<n>] [--commit] [--report=<path>]
+	 *
+	 * @subcommand link-related
+	 * @when after_wp_load
+	 */
+	public function link_related( $args, $assoc ) {
+		( new MCity_Related_Command() )->run( $args, $assoc );
+	}
+
+	/**
+	 * M9: מייצא CSV להפניות 301 (כתבות ?id=N, מומחים, ואופציונלית תמונות) בפורמט של התוסף Redirection. לא כותב לאתר ולא עושה רשת.
+	 *
+	 * ## OPTIONS
+	 *
+	 * --allow-host=<host>
+	 * : חובה.
+	 *
+	 * --out=<dir>
+	 * : תיקיית פלט קיימת, מחוץ לריפו (הקבצים מכילים שמות מומחים).
+	 *
+	 * [--expert-prefix=<path>]
+	 * : קידומת הכתובת הישנה של מומחה. ברירת מחדל /expert/.
+	 *
+	 * [--expert-target=<pattern>]
+	 * : כתובת היעד של מומחה, עם {nicename}. בלי זה: כתובת הארכיון של הכותב.
+	 *
+	 * [--images]
+	 * : לייצא גם הפניות לקבצי files_media (אלפי שורות).
+	 *
+	 * @subcommand export-redirects
+	 * @when after_wp_load
+	 */
+	public function export_redirects( $args, $assoc ) {
+		( new MCity_Redirects_Command() )->run( $args, $assoc );
+	}
+
+	/**
+	 * M10: בדיקת שלמות לקריאה בלבד: ספירות מול המקור, תמונות, גוף כתבות, איסוף טבלאות.
+	 *
+	 * ## OPTIONS
+	 *
+	 * --allow-host=<host>
+	 * : חובה.
+	 *
+	 * [--users=<path>] [--articles=<path>]
+	 * : קובצי JSONL של ההגירה, להשוואת ספירות.
+	 *
+	 * [--images-csv=<path>]
+	 * : images-converted.csv, להשוואת מספר הקבצים המצורפים.
+	 *
+	 * [--report=<path>]
+	 *
+	 * @when after_wp_load
+	 */
+	public function verify( $args, $assoc ) {
+		( new MCity_Verify_Command() )->run( $args, $assoc );
+	}
+
+	/**
+	 * סנכרון כרטיסי ביקור: שולח /refresh לאתר הכרטיסים. הפקודה היחידה שיוצאת לרשת. בלי --commit רק מדפיסה תוכנית.
+	 * שליחה אמיתית דורשת --commit וגם --cards-site-confirmed (אישור המעצב שאתר הכרטיסים קורא מהאתר הזה).
+	 *
+	 * ## OPTIONS
+	 *
+	 * --allow-host=<host>
+	 * : חובה.
+	 *
+	 * [--cards-url=<url>]
+	 * : https://<דומיין אתר הכרטיסים>. ברירת מחדל: MCB_CARDS_URL של הגשר.
+	 *
+	 * [--ids=<list|all>]
+	 * : מזהי משתמש מופרדים בפסיק, או all (ברירת מחדל: כל המומחים הזכאים).
+	 *
+	 * [--circles]
+	 * : לשלוח קודם circles=1 פעם אחת.
+	 *
+	 * [--delay=<seconds>]
+	 * : הפרש בין קריאות. מינימום 60.
+	 *
+	 * [--retry=<report.json>]
+	 * : לשלוח שוב רק failed ו-queued מדוח קודם.
+	 *
+	 * [--offset=<n>] [--limit=<n>] [--max-seconds=<n>] [--report=<path>]
+	 *
+	 * [--cards-site-confirmed]
+	 * : חובה עם --commit.
+	 *
+	 * [--commit]
+	 * : שליחה אמיתית.
+	 *
+	 * @subcommand sync-cards
+	 * @when after_wp_load
+	 */
+	public function sync_cards( $args, $assoc ) {
+		( new MCity_Sync_Cards_Command() )->run( $args, $assoc );
 	}
 
 	/**

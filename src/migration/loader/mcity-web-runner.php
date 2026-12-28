@@ -6,7 +6,7 @@
  * ההבדל: במקום פקודה בטרמינל יש מסך "כלים ← MCity ייבוא", והריצה נעשית בקבוצות קטנות (כל בקשה עד כ-20 שניות),
  * כי לשרת מגבלת ריצה של 30 שניות. המסך ממשיך לבד מהמקום שבו נעצר.
  *
- * התקנה (בעותק בלבד, ורק אחרי אישור המעצב): להעתיק את התיקייה loader (ארבעת קבצי ה-php) ל-wp-content/mu-plugins/mcity-loader/
+ * התקנה (בעותק בלבד, ורק אחרי אישור המעצב): להעתיק את התיקייה loader (כל קבצי ה-php שבה: הטוען, המיפוי, T2, התמונות והסיום, והמריץ) ל-wp-content/mu-plugins/mcity-loader/
  * ולהוסיף ל-wp-content/mu-plugins/ קובץ בן שורה אחת: <?php require __DIR__ . '/mcity-loader/mcity-web-runner.php';
  * (קובץ בתוך תיקייה לא נטען אוטומטית כ-mu-plugin, לכן שורת ה-require). הסרה: מחיקת שני אלה.
  *
@@ -66,7 +66,17 @@ class MCity_Web_Runner {
 		't2'            => 't2',
 		'load-users'    => 'load_users',
 		'load-articles' => 'load_articles',
+		'load-images'   => 'load_images',
+		'assign-images' => 'assign_images',
+		'rewrite-bodies' => 'rewrite_bodies',
+		'link-related'  => 'link_related',
 	);
+
+	/** פקודות שקוראות קובץ jsonl מתיקיית הייבוא. */
+	private static $jsonl_cmds = array( 'load-users', 'load-articles' );
+
+	/** פקודות התמונות והסיום (mcity-media.php, mcity-finish.php). verify, export-redirects ו-sync-cards: רק ב-WP-CLI. */
+	private static $media_cmds = array( 'load-images', 'assign-images', 'rewrite-bodies', 'link-related' );
 
 	public static function init() {
 		add_action( 'admin_menu', array( __CLASS__, 'menu' ) );
@@ -91,9 +101,9 @@ class MCity_Web_Runner {
 		return $dir && $root && 0 === strpos( $dir . DIRECTORY_SEPARATOR, $root . DIRECTORY_SEPARATOR );
 	}
 
-	public static function list_files() {
+	public static function list_files( $ext = 'jsonl' ) {
 		$out = array();
-		foreach ( (array) glob( self::import_dir() . '/*.jsonl' ) as $f ) {
+		foreach ( (array) glob( self::import_dir() . '/*.' . $ext ) as $f ) {
 			$out[ basename( $f ) ] = (int) filesize( $f );
 		}
 		ksort( $out );
@@ -123,13 +133,48 @@ class MCity_Web_Runner {
 		}
 		$assoc = array( 'allow-host' => self::site_host() );
 
-		if ( 'load-users' === $cmd || 'load-articles' === $cmd ) {
+		if ( in_array( $cmd, self::$jsonl_cmds, true ) || in_array( $cmd, self::$media_cmds, true ) ) {
 			$file = isset( $p['file'] ) ? (string) $p['file'] : '';
-			if ( ! preg_match( '/^[A-Za-z0-9._-]+\.jsonl$/', $file ) || ! array_key_exists( $file, self::list_files() ) ) {
-				$res['error'] = 'קובץ לא ברשימה של תיקיית הייבוא.';
-				return $res;
+			if ( in_array( $cmd, self::$jsonl_cmds, true ) ) {
+				if ( ! preg_match( '/^[A-Za-z0-9._-]+\.jsonl$/', $file ) || ! array_key_exists( $file, self::list_files() ) ) {
+					$res['error'] = 'קובץ לא ברשימה של תיקיית הייבוא.';
+					return $res;
+				}
+				$assoc['file'] = self::import_dir() . '/' . $file;
+			} elseif ( 'load-images' === $cmd ) {
+				// CSV מרשימה בלבד, ותיקיית ה-webp היא תת-תיקייה קבועה images בתיקיית הייבוא. אין נתיב חופשי.
+				if ( ! preg_match( '/^[A-Za-z0-9._-]+\.csv$/', $file ) || ! array_key_exists( $file, self::list_files( 'csv' ) ) ) {
+					$res['error'] = 'קובץ CSV לא ברשימה של תיקיית הייבוא.';
+					return $res;
+				}
+				$assoc['csv'] = self::import_dir() . '/' . $file;
+				$assoc['dir'] = self::import_dir() . '/images';
+				if ( ! empty( $p['sizes'] ) && 'all' === $p['sizes'] ) {
+					$assoc['sizes'] = 'all';
+				}
+			} elseif ( 'assign-images' === $cmd ) {
+				if ( ! empty( $p['target'] ) && in_array( $p['target'], array( 'all', 'articles', 'experts' ), true ) ) {
+					$assoc['target'] = (string) $p['target'];
+				}
+				if ( ! empty( $p['force'] ) ) {
+					$assoc['force'] = true;
+				}
+			} elseif ( 'rewrite-bodies' === $cmd ) {
+				if ( ! empty( $p['links'] ) ) {
+					$assoc['links'] = true;
+				}
+				if ( ! empty( $p['no_images'] ) ) {
+					$assoc['no-images'] = true;
+				}
+				$rules = isset( $p['brand_rules'] ) ? (string) $p['brand_rules'] : '';
+				if ( '' !== $rules ) {
+					if ( ! preg_match( '/^[A-Za-z0-9._-]+\.txt$/', $rules ) || ! array_key_exists( $rules, self::list_files( 'txt' ) ) ) {
+						$res['error'] = 'קובץ כללי שם מותג לא ברשימה של תיקיית הייבוא.';
+						return $res;
+					}
+					$assoc['brand-rules'] = self::import_dir() . '/' . $rules;
+				}
 			}
-			$assoc['file'] = self::import_dir() . '/' . $file;
 			$commit        = ! empty( $p['commit'] );
 			if ( $commit ) {
 				if ( ! self::commit_allowed() ) {
@@ -146,17 +191,19 @@ class MCity_Web_Runner {
 			$limit           = isset( $p['limit'] ) ? max( 0, (int) $p['limit'] ) : 0;
 			$assoc['limit']  = $commit ? ( $limit ? min( $limit, 2000 ) : 100 ) : ( $limit ? min( $limit, 200 ) : 20 );
 			$assoc['batch']  = 50;
-			if ( ! empty( $p['staff_map'] ) ) {
-				$assoc['staff-map'] = (string) $p['staff_map'];
-			}
-			foreach ( array( 'since' ) as $k ) {
-				if ( ! empty( $p[ $k ] ) ) {
-					$assoc[ $k ] = (string) $p[ $k ];
+			if ( in_array( $cmd, self::$jsonl_cmds, true ) ) {
+				if ( ! empty( $p['staff_map'] ) ) {
+					$assoc['staff-map'] = (string) $p['staff_map'];
 				}
-			}
-			foreach ( array( 'update' => 'update', 'skip_terms' => 'skip-terms' ) as $from => $to ) {
-				if ( ! empty( $p[ $from ] ) ) {
-					$assoc[ $to ] = true;
+				foreach ( array( 'since' ) as $k ) {
+					if ( ! empty( $p[ $k ] ) ) {
+						$assoc[ $k ] = (string) $p[ $k ];
+					}
+				}
+				foreach ( array( 'update' => 'update', 'skip_terms' => 'skip-terms', 'draft_only' => 'draft-only' ) as $from => $to ) {
+					if ( ! empty( $p[ $from ] ) ) {
+						$assoc[ $to ] = true;
+					}
 				}
 			}
 			$max = (int) ini_get( 'max_execution_time' );
@@ -249,7 +296,11 @@ class MCity_Web_Runner {
 			return;
 		}
 		$files = self::list_files();
+		$csvs  = self::list_files( 'csv' );
+		$txts  = self::list_files( 'txt' );
 		$cfg   = array(
+			'files'   => $files,
+			'csvs'    => $csvs,
 			'ajax'    => admin_url( 'admin-ajax.php' ),
 			'nonce'   => wp_create_nonce( 'mcity_run' ),
 			'host'    => self::site_host(),
@@ -271,13 +322,21 @@ class MCity_Web_Runner {
 					<option value="t2">t2: בדיקות כתיבה שמתבטלות</option>
 					<option value="load-users">load-users: משתמשים</option>
 					<option value="load-articles">load-articles: כתבות</option>
+					<option value="load-images">load-images: העלאת תמונות WebP (CSV מ-images-convert, וקבצים בתיקייה images)</option>
+					<option value="assign-images">assign-images: שיוך תמונה ראשית ותמונת מומחה</option>
+					<option value="rewrite-bodies">rewrite-bodies: החלפת נתיבים וקישורים בגוף הכתבות</option>
+					<option value="link-related">link-related: כתבות קשורות</option>
 				</select></td></tr>
-				<tr class="mc-f"><th>קובץ</th><td><select id="mc-file"><?php foreach ( $files as $n => $sz ) : ?><option value="<?php echo esc_attr( $n ); ?>"><?php echo esc_html( $n . ' (' . number_format_i18n( $sz / 1048576, 1 ) . ' MB)' ); ?></option><?php endforeach; ?></select><?php echo $files ? '' : ' אין קבצי jsonl בתיקייה'; ?></td></tr>
-				<tr class="mc-f"><th>חתימות צוות</th><td><input id="mc-staff" class="regular-text" dir="ltr" placeholder="staff:mcity=login,staff:marketing=12"> (כתבות בלבד)</td></tr>
-				<tr class="mc-f"><th>גודל ניסיון</th><td><input id="mc-limit" type="number" value="20" min="1" max="200" style="width:6em"> רשומות (ניסיון רץ קבוצה אחת ומתבטל)</td></tr>
-				<tr class="mc-f"><th>התחלה משורה</th><td><input id="mc-offset" type="number" value="0" min="0" style="width:8em"> (נמשך אוטומטית אחרי כל קבוצה)</td></tr>
-				<tr class="mc-f"><th>אפשרויות</th><td><label><input type="checkbox" id="mc-update"> לעדכן קיימים</label> &nbsp; <label><input type="checkbox" id="mc-skipterms"> בלי קטגוריות</label> &nbsp; מתאריך: <input id="mc-since" dir="ltr" placeholder="YYYY-MM-DD" style="width:9em"></td></tr>
-				<tr class="mc-f"><th>מצב</th><td>
+				<tr class="mc-fl"><th>קובץ</th><td><select id="mc-file"></select> <span id="mc-nofile"></span></td></tr>
+				<tr class="mc-m"><th>אפשרויות תמונות וגוף</th><td>
+					<label><input type="checkbox" id="mc-links"> rewrite-bodies: גם קישורים פנימיים</label> &nbsp; <label><input type="checkbox" id="mc-noimg"> בלי נתיבי תמונות</label> &nbsp; <label><input type="checkbox" id="mc-force"> assign-images: לדרוס שיוך קיים</label><br>
+					load-images, גדלים: <select id="mc-sizes"><option value="none">בלי גדלים נגזרים</option><option value="all">כל הגדלים (כבד)</option></select> &nbsp; assign-images, יעד: <select id="mc-target"><option value="all">הכול</option><option value="articles">כתבות</option><option value="experts">מומחים</option></select> &nbsp; rewrite-bodies, כללי שם מותג: <select id="mc-brand"><option value="">(בלי)</option><?php foreach ( $txts as $n => $sz ) : ?><option value="<?php echo esc_attr( $n ); ?>"><?php echo esc_html( $n ); ?></option><?php endforeach; ?></select>
+				</td></tr>
+				<tr class="mc-j"><th>חתימות צוות</th><td><input id="mc-staff" class="regular-text" dir="ltr" placeholder="staff:mcity=login,staff:marketing=12"> (כתבות בלבד)</td></tr>
+				<tr class="mc-c"><th>גודל ניסיון</th><td><input id="mc-limit" type="number" value="20" min="1" max="200" style="width:6em"> רשומות (ניסיון רץ קבוצה אחת ומתבטל)</td></tr>
+				<tr class="mc-c"><th>התחלה משורה</th><td><input id="mc-offset" type="number" value="0" min="0" style="width:8em"> (נמשך אוטומטית אחרי כל קבוצה)</td></tr>
+				<tr class="mc-j"><th>אפשרויות</th><td><label><input type="checkbox" id="mc-update"> לעדכן קיימים</label> &nbsp; <label><input type="checkbox" id="mc-skipterms"> בלי קטגוריות</label> &nbsp; <label><input type="checkbox" id="mc-draft"> הכול כטיוטה (לבדיקה)</label> &nbsp; מתאריך: <input id="mc-since" dir="ltr" placeholder="YYYY-MM-DD" style="width:9em"></td></tr>
+				<tr class="mc-c"><th>מצב</th><td>
 					<label><input type="radio" name="mc-mode" value="dry" checked> ניסיון (מתבטל)</label>
 					<?php if ( $cfg['commit'] ) : ?><br><label><input type="radio" name="mc-mode" value="commit"> <strong>כתיבה אמיתית</strong></label> דומיין לאישור: <input id="mc-confirm" dir="ltr" style="width:18em"><?php endif; ?>
 				</td></tr>
@@ -288,7 +347,14 @@ class MCity_Web_Runner {
 		<script>
 		(function(){
 			var C = <?php echo wp_json_encode( $cfg ); ?>, $ = function(i){return document.getElementById(i);}, stop = false, log = [], tot = {};
-			function sync(){ var c = $('mc-cmd').value, f = c.indexOf('load-') === 0; document.querySelectorAll('.mc-f').forEach(function(r){ r.style.display = f ? '' : 'none'; }); }
+			function show(sel, on){ document.querySelectorAll(sel).forEach(function(r){ r.style.display = on ? '' : 'none'; }); }
+			function sync(){
+				var c = $('mc-cmd').value, j = (c === 'load-users' || c === 'load-articles'), m = ['load-images','assign-images','rewrite-bodies','link-related'].indexOf(c) >= 0;
+				show('.mc-j', j); show('.mc-m', m); show('.mc-c', j || m); show('.mc-fl', j || c === 'load-images');
+				var list = c === 'load-images' ? C.csvs : C.files, sel = $('mc-file'); sel.innerHTML = '';
+				Object.keys(list).forEach(function(n){ var o = document.createElement('option'); o.value = n; o.textContent = n + ' (' + (list[n]/1048576).toFixed(1) + ' MB)'; sel.appendChild(o); });
+				$('mc-nofile').textContent = Object.keys(list).length ? '' : (c === 'load-images' ? ' אין קובצי csv בתיקייה' : ' אין קובצי jsonl בתיקייה');
+			}
 			$('mc-cmd').onchange = sync; sync();
 			function say(t){ log.push(t); $('mc-out').textContent = log.join('\n'); $('mc-out').scrollTop = 1e9; }
 			function addStats(s){ for (var k in s) { tot[k] = (tot[k]||0) + s[k]; } }
@@ -296,8 +362,10 @@ class MCity_Web_Runner {
 				var fd = new FormData(), mode = (document.querySelector('input[name=mc-mode]:checked')||{}).value;
 				fd.append('action','mcity_run'); fd.append('nonce',C.nonce); fd.append('command',$('mc-cmd').value);
 				fd.append('file',$('mc-file')?$('mc-file').value:''); fd.append('staff_map',$('mc-staff').value);
+				if ($('mc-links').checked) fd.append('links','1'); if ($('mc-noimg').checked) fd.append('no_images','1'); if ($('mc-force').checked) fd.append('force','1');
+				fd.append('sizes',$('mc-sizes').value); fd.append('target',$('mc-target').value); fd.append('brand_rules',$('mc-brand').value);
 				fd.append('offset',off); fd.append('limit', mode==='commit' ? 100 : $('mc-limit').value);
-				fd.append('since',$('mc-since').value); if ($('mc-update').checked) fd.append('update','1'); if ($('mc-skipterms').checked) fd.append('skip_terms','1');
+				fd.append('since',$('mc-since').value); if ($('mc-update').checked) fd.append('update','1'); if ($('mc-skipterms').checked) fd.append('skip_terms','1'); if ($('mc-draft').checked) fd.append('draft_only','1');
 				if (mode==='commit') { fd.append('commit','1'); fd.append('confirm',$('mc-confirm').value); }
 				var r = await fetch(C.ajax,{method:'POST',body:fd,credentials:'same-origin'});
 				var t = await r.text(); try { return JSON.parse(t); } catch(e){ return {ok:false,error:'תשובה לא תקינה מהשרת (ייתכן timeout או שגיאת PHP): '+t.slice(0,400)}; }
